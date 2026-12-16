@@ -1,0 +1,12 @@
+{
+  "name": "agy-skill-manager",
+  "displayName": "Skill Manager",
+  "description": "Manage local skills across independent workspaces with per-project toggles, custom skill directories, and one-click context attachment.",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Skill Manager 面板管理当前项目的技能开关",
+    "在 Skill Manager 中修改默认技能目录或添加其他本地目录",
+    "从 Skill Manager 点选需要的技能并附加到本次对话"
+  ]
+}

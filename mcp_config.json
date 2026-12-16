@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "skill-manager": {
+      "command": "python3",
+      "args": [
+        "-u",
+        "${PLUGIN_ROOT}/server/server.py",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

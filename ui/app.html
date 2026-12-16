@@ -1,0 +1,1537 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Skill Manager</title>
+<style>
+  :root {
+    --bg-primary: var(--color-background-primary, #ffffff);
+    --bg-secondary: var(--color-background-secondary, #f8fafc);
+    --bg-tertiary: var(--color-background-tertiary, #f1f5f9);
+    --bg-info: var(--color-background-info, #e0f2fe);
+    --bg-danger: var(--color-background-danger, #fee2e2);
+    --bg-success: var(--color-background-success, #dcfce7);
+    --text-primary: var(--color-text-primary, #0f172a);
+    --text-secondary: var(--color-text-secondary, #475569);
+    --text-tertiary: var(--color-text-tertiary, #64748b);
+    --text-info: var(--color-text-info, #0369a1);
+    --text-danger: var(--color-text-danger, #b91c1c);
+    --text-success: var(--color-text-success, #15803d);
+    --border-primary: var(--color-border-primary, #e2e8f0);
+    --border-secondary: var(--color-border-secondary, #cbd5e1);
+    --ring-primary: var(--color-ring-primary, #0284c7);
+    --accent: #0284c7;
+    --accent-hover: #0369a1;
+    --font-main: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
+
+  [data-theme="dark"] {
+    --bg-primary: var(--color-background-primary, #0f172a);
+    --bg-secondary: var(--color-background-secondary, #1e293b);
+    --bg-tertiary: var(--color-background-tertiary, #334155);
+    --bg-info: var(--color-background-info, #0c4a6e);
+    --bg-danger: var(--color-background-danger, #7f1d1d);
+    --bg-success: var(--color-background-success, #14532d);
+    --text-primary: var(--color-text-primary, #f8fafc);
+    --text-secondary: var(--color-text-secondary, #cbd5e1);
+    --text-tertiary: var(--color-text-tertiary, #94a3b8);
+    --text-info: var(--color-text-info, #7dd3fc);
+    --text-danger: var(--color-text-danger, #fca5a5);
+    --text-success: var(--color-text-success, #86efac);
+    --border-primary: var(--color-border-primary, #334155);
+    --border-secondary: var(--color-border-secondary, #475569);
+    --accent: #38bdf8;
+    --accent-hover: #0ea5e9;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-main);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+
+  .app-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 460px;
+  }
+
+  .header {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .title-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .title-badge {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .meta-pill {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .meta-pill.global-pill {
+    background: var(--bg-info);
+    color: var(--text-info);
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border-secondary);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    padding: 5px 9px;
+    cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    white-space: nowrap;
+  }
+  button:hover:not(:disabled) {
+    background: var(--bg-tertiary);
+  }
+  button:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+  }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+    font-weight: 600;
+  }
+  [data-theme="dark"] button.primary {
+    color: #0f172a;
+  }
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+  button.danger {
+    color: var(--text-danger);
+    border-color: var(--border-secondary);
+  }
+  button.active-tab {
+    background: var(--bg-info);
+    color: var(--text-info);
+    border-color: var(--accent);
+    font-weight: 600;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  input[type="text"], select {
+    font-family: inherit;
+    font-size: 12px;
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-secondary);
+    border-radius: 6px;
+    padding: 5px 8px;
+    outline: none;
+    min-width: 0;
+  }
+  input[type="text"]:focus, select:focus {
+    border-color: var(--ring-primary);
+  }
+
+  .grow { flex: 1 1 160px; }
+
+  .roots-panel {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .hidden { display: none !important; }
+
+  .section-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .root-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 4px 8px;
+    border: 1px solid var(--border-primary);
+    border-radius: 6px;
+    background: var(--bg-primary);
+    font-size: 12px;
+  }
+  .root-path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+  }
+
+  .filter-bar {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .tab-chip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    border: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+  }
+
+  .skill-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .skill-card {
+    border: 1px solid var(--border-primary);
+    border-radius: 8px;
+    padding: 9px 10px;
+    background: var(--bg-primary);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .skill-card.is-enabled {
+    border-color: var(--accent);
+    background: var(--bg-secondary);
+  }
+  .skill-main {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .skill-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .skill-name {
+    font-weight: 600;
+    font-size: 13px;
+    word-break: break-word;
+  }
+  .skill-group {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+  }
+
+  .skill-group.native-badge {
+    background: var(--bg-info);
+    color: var(--text-info);
+  }
+  .skill-desc {
+    font-size: 12px;
+    color: var(--text-secondary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .skill-controls {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-shrink: 0;
+    padding-top: 2px;
+  }
+
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 36px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+  .switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+  .slider {
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+    background: var(--border-secondary);
+    border-radius: 999px;
+    transition: background 0.14s ease;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    height: 14px;
+    width: 14px;
+    left: 3px;
+    top: 3px;
+    background: #ffffff;
+    border-radius: 50%;
+    transition: transform 0.14s ease;
+  }
+  .switch input:checked + .slider {
+    background: var(--accent);
+  }
+  .switch input:checked + .slider::before {
+    transform: translateX(16px);
+  }
+  .switch input:disabled + .slider {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .tray {
+    border-top: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .tray-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-height: 76px;
+    overflow-y: auto;
+  }
+  .pill-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-info);
+    color: var(--text-info);
+    border: 1px solid var(--border-primary);
+  }
+  .pill-remove {
+    border: none;
+    background: transparent;
+    color: inherit;
+    padding: 0 2px;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .status-banner {
+    padding: 5px 12px;
+    font-size: 11px;
+    border-top: 1px solid var(--border-primary);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .status-banner.error {
+    background: var(--bg-danger);
+    color: var(--text-danger);
+  }
+  .status-banner.success {
+    background: var(--bg-success);
+    color: var(--text-success);
+  }
+  .empty-state {
+    padding: 28px 14px;
+    text-align: center;
+    color: var(--text-tertiary);
+  }
+
+  /* Project picker modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    z-index: 100;
+  }
+  .modal-card {
+    width: 100%;
+    max-width: 500px;
+    max-height: 82vh;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-secondary);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  }
+  .modal-header {
+    padding: 10px 12px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-primary);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .modal-body {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow: hidden;
+    flex: 1;
+  }
+  .project-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 120px;
+    max-height: 46vh;
+  }
+  .project-item {
+    border: 1px solid var(--border-primary);
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: var(--bg-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    text-align: left;
+    width: 100%;
+  }
+  .project-item:hover:not(:disabled) {
+    background: var(--bg-secondary);
+    border-color: var(--accent);
+  }
+  .project-item.is-active {
+    border-color: var(--accent);
+    background: var(--bg-info);
+  }
+  .project-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+  }
+  .project-item-name {
+    font-weight: 600;
+    font-size: 13px;
+  }
+  .project-item-path {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    width: 100%;
+  }
+  .modal-footer {
+    padding: 9px 12px;
+    border-top: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <div class="header">
+    <div class="title-row">
+      <div class="title-left">
+        <span class="title-badge">Skill Manager</span>
+        <span id="summaryPill" class="meta-pill">加载中...</span>
+      </div>
+      <div class="header-actions">
+        <button id="toggleRootsBtn" type="button">目录设置</button>
+        <button id="refreshBtn" type="button">刷新</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <select id="projectSelect" class="grow" title="选择需要管理 Skill 的项目"></select>
+      <button id="openProjectModalBtn" type="button">选择项目</button>
+      <button id="clearProjectBtn" type="button" class="danger" title="移除本项目由 Skill Manager 写入的技能开关">清空开关</button>
+    </div>
+  </div>
+
+  <div id="rootsPanel" class="roots-panel hidden">
+    <div class="section-label">默认 Skill 目录</div>
+    <div class="row">
+      <input id="defaultRootInput" class="grow" type="text" placeholder="默认目录，例如 ~/.gemini/config/skills" />
+      <button id="saveDefaultRootBtn" type="button" class="primary">设为默认</button>
+      <button id="resetDefaultBtn" type="button">恢复 ~/.gemini/config/skills</button>
+    </div>
+    <div class="section-label">附加本地目录</div>
+    <div class="row">
+      <input id="extraRootInput" class="grow" type="text" placeholder="添加额外的本地 Skill 目录路径" />
+      <button id="addExtraRootBtn" type="button">添加目录</button>
+    </div>
+    <div id="rootsList" style="display:flex;flex-direction:column;gap:4px;"></div>
+  </div>
+
+  <div class="filter-bar">
+    <div class="row">
+      <input id="searchInput" class="grow" type="text" placeholder="搜索 Skill 名称、分组或说明..." />
+      <label title="开启或点选有前置依赖的 Skill 时，自动一并开启/选择其关联的联动 Skill" style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-secondary);cursor:pointer;">
+        <input id="autoLinkCheckbox" type="checkbox" checked />
+        自动联动
+      </label>
+    </div>
+    <div id="groupTabs" class="tabs"></div>
+  </div>
+
+  <div id="skillList" class="skill-list"></div>
+
+  <div id="attachTray" class="tray hidden">
+    <div class="title-row">
+      <span class="section-label" id="trayTitle">已点选（将附加到下一条消息）</span>
+      <div class="header-actions">
+        <button id="clearSelectedBtn" type="button">清空</button>
+        <button id="attachContextBtn" type="button" class="primary">附加到下条消息</button>
+        <button id="sendRunBtn" type="button">立即执行</button>
+      </div>
+    </div>
+    <div id="trayPills" class="tray-pills"></div>
+  </div>
+
+  <div id="statusBanner" class="status-banner">
+    <span id="statusText">正在连接宿主...</span>
+    <span id="perfText"></span>
+  </div>
+</div>
+
+<div id="projectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="projectModalTitle">
+  <div class="modal-card">
+    <div class="modal-header">
+      <span id="projectModalTitle" class="title-badge">选择项目</span>
+      <button id="closeProjectModalBtn" type="button">关闭</button>
+    </div>
+    <div class="modal-body">
+      <input id="projectSearchInput" type="text" placeholder="搜索已有项目名称或目录路径..." />
+      <div id="projectModalList" class="project-list"></div>
+    </div>
+    <div class="modal-footer">
+      <div class="section-label">或输入自定义项目路径</div>
+      <div class="row">
+        <input id="customProjectInput" class="grow" type="text" placeholder="输入本地项目目录路径（例如 ~/.gemini/config/projects）" />
+        <button id="applyCustomProjectBtn" type="button" class="primary">切换路径</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const PROTOCOL_VERSION = "2026-01-26";
+
+  const state = {
+    data: null,
+    activeGroup: "ALL",
+    searchQuery: "",
+    projectSearchQuery: "",
+    selectedIds: new Set(),
+    hostCapabilities: {},
+    nextRpcId: 1,
+    pendingRpc: new Map(),
+    inFlightToolCalls: 0,
+    requestSeq: 0,
+    rootsOpen: false,
+    projectModalOpen: false,
+  };
+
+  function nextStateSeq() {
+    state.requestSeq += 1;
+    return state.requestSeq;
+  }
+
+  function isWindowsPath(p) {
+    return typeof p === "string" && (/^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("\\\\"));
+  }
+
+  function pathsEqual(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (isWindowsPath(a) && isWindowsPath(b)) {
+      return a.toLowerCase() === b.toLowerCase();
+    }
+    return false;
+  }
+
+  const GLOBAL_WORKSPACE_ID = "__GLOBAL__";
+
+  const el = {
+    summaryPill: document.getElementById("summaryPill"),
+    toggleRootsBtn: document.getElementById("toggleRootsBtn"),
+    refreshBtn: document.getElementById("refreshBtn"),
+    projectSelect: document.getElementById("projectSelect"),
+    openProjectModalBtn: document.getElementById("openProjectModalBtn"),
+    clearProjectBtn: document.getElementById("clearProjectBtn"),
+    rootsPanel: document.getElementById("rootsPanel"),
+    defaultRootInput: document.getElementById("defaultRootInput"),
+    saveDefaultRootBtn: document.getElementById("saveDefaultRootBtn"),
+    resetDefaultBtn: document.getElementById("resetDefaultBtn"),
+    extraRootInput: document.getElementById("extraRootInput"),
+    addExtraRootBtn: document.getElementById("addExtraRootBtn"),
+    rootsList: document.getElementById("rootsList"),
+    searchInput: document.getElementById("searchInput"),
+    autoLinkCheckbox: document.getElementById("autoLinkCheckbox"),
+    groupTabs: document.getElementById("groupTabs"),
+    skillList: document.getElementById("skillList"),
+    attachTray: document.getElementById("attachTray"),
+    trayTitle: document.getElementById("trayTitle"),
+    trayPills: document.getElementById("trayPills"),
+    clearSelectedBtn: document.getElementById("clearSelectedBtn"),
+    attachContextBtn: document.getElementById("attachContextBtn"),
+    sendRunBtn: document.getElementById("sendRunBtn"),
+    statusBanner: document.getElementById("statusBanner"),
+    statusText: document.getElementById("statusText"),
+    perfText: document.getElementById("perfText"),
+    projectModal: document.getElementById("projectModal"),
+    closeProjectModalBtn: document.getElementById("closeProjectModalBtn"),
+    projectSearchInput: document.getElementById("projectSearchInput"),
+    projectModalList: document.getElementById("projectModalList"),
+    customProjectInput: document.getElementById("customProjectInput"),
+    applyCustomProjectBtn: document.getElementById("applyCustomProjectBtn"),
+  };
+
+  function setStatus(text, kind) {
+    el.statusText.textContent = text;
+    el.statusBanner.className = "status-banner" + (kind ? " " + kind : "");
+  }
+
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "dark" || ctx.theme === "light") {
+      document.documentElement.setAttribute("data-theme", ctx.theme);
+    }
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === "object") {
+      const rootStyle = document.documentElement.style;
+      Object.keys(vars).forEach(function (k) {
+        if (typeof k === "string" && k.startsWith("--") && typeof vars[k] === "string") {
+          rootStyle.setProperty(k, vars[k]);
+        }
+      });
+    }
+  }
+
+  function postToHost(payload) {
+    window.parent.postMessage(payload, "*");
+  }
+
+  function sendRpc(method, params) {
+    return new Promise(function (resolve, reject) {
+      const id = state.nextRpcId++;
+      const timer = setTimeout(function () {
+        if (state.pendingRpc.has(id)) {
+          state.pendingRpc.delete(id);
+          reject(new Error("RPC timeout: " + method));
+        }
+      }, 15000);
+      state.pendingRpc.set(id, { resolve: resolve, reject: reject, timer: timer });
+      postToHost({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
+    });
+  }
+
+  function sendNotify(method, params) {
+    postToHost({ jsonrpc: "2.0", method: method, params: params || {} });
+  }
+
+  async function callServerTool(name, args) {
+    if (state.inFlightToolCalls >= 4) {
+      throw new Error("并发请求过多，请稍后再试");
+    }
+    state.inFlightToolCalls++;
+    try {
+      const res = await sendRpc("tools/call", { name: name, arguments: args || {} });
+      if (res && res.isError) {
+        const errMsg = (res.structuredContent && res.structuredContent.error) ||
+          (res.content && res.content[0] && res.content[0].text) ||
+          "工具调用失败";
+        throw new Error(errMsg);
+      }
+      return res;
+    } finally {
+      state.inFlightToolCalls--;
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+
+    if (Object.prototype.hasOwnProperty.call(msg, "id") && !msg.method) {
+      const pending = state.pendingRpc.get(msg.id);
+      if (pending) {
+        clearTimeout(pending.timer);
+        state.pendingRpc.delete(msg.id);
+        if (msg.error) {
+          pending.reject(new Error(msg.error.message || "RPC Error"));
+        } else {
+          pending.resolve(msg.result);
+        }
+      }
+      return;
+    }
+
+    if (msg.method === "ping" && Object.prototype.hasOwnProperty.call(msg, "id")) {
+      postToHost({ jsonrpc: "2.0", id: msg.id, result: {} });
+      return;
+    }
+
+    if (msg.method === "ui/notifications/host-context-changed") {
+      applyHostContext(msg.params);
+      return;
+    }
+
+    if (msg.method === "ui/notifications/tool-result") {
+      const res = msg.params;
+      if (state.inFlightToolCalls === 0 && res && res.structuredContent && res.structuredContent.skills) {
+        const seq = nextStateSeq();
+        applyState(res.structuredContent, seq);
+        setStatus("已就绪", "success");
+      }
+      return;
+    }
+  });
+
+  function applyState(data, seq) {
+    if (seq !== undefined && seq !== state.requestSeq) {
+      return false;
+    }
+    state.data = data;
+    renderAll();
+    return true;
+  }
+
+  function currentWorkspacePath() {
+    return (state.data && state.data.workspace && state.data.workspace.path) || "";
+  }
+
+  function isGlobalWorkspace() {
+    return Boolean(state.data && state.data.workspace && state.data.workspace.is_global);
+  }
+
+  function renderAll() {
+    const data = state.data;
+    if (!data) return;
+
+    const total = data.skills.length;
+    const enabledCount = data.workspace ? data.workspace.enabled_count : 0;
+    const isGlobal = isGlobalWorkspace();
+    el.summaryPill.textContent = "共 " + total + " 个 · " + (isGlobal ? "全局开启 " : "项目开启 ") + enabledCount;
+    if (isGlobal && data.workspace) {
+      el.summaryPill.title = "托管代理 " + (data.workspace.managed_count || 0) + " 个 · 原生全局 " + (data.workspace.native_count || 0) + " 个";
+    } else {
+      el.summaryPill.title = "";
+    }
+    el.perfText.textContent = (data.scan_ms !== undefined ? (data.scan_ms + "ms" + (data.cached ? " (缓存)" : "")) : "");
+    el.clearProjectBtn.disabled = !(data.workspace && data.workspace.valid && data.workspace.config_exists);
+    el.clearProjectBtn.title = isGlobal
+      ? "仅移除全局目录中由 Skill Manager 写入的代理开关（不影响原生全局 Skill）"
+      : "移除本项目由 Skill Manager 写入的技能开关";
+
+    renderProjectSelect(data.projects || [], currentWorkspacePath(), data.global_target || null);
+    if (state.projectModalOpen) {
+      renderProjectModalList();
+    }
+    renderRoots(data);
+    renderGroupTabs(data.skills);
+    renderSkillList();
+    renderTray();
+  }
+
+  function renderProjectSelect(projects, currentPath, globalTarget) {
+    el.projectSelect.textContent = "";
+    const curPath = typeof currentPath === "string" ? currentPath : "";
+    let matched = false;
+
+    if (globalTarget) {
+      const gOpt = document.createElement("option");
+      gOpt.value = GLOBAL_WORKSPACE_ID;
+      const gPath = globalTarget.display_path || "~/.gemini/config/skills";
+      const gSuffix = globalTarget.enabled_count > 0 ? (" · 已开 " + globalTarget.enabled_count + " 个") : "";
+      gOpt.textContent = "全局 — " + gPath + gSuffix;
+      if (curPath === GLOBAL_WORKSPACE_ID) {
+        gOpt.selected = true;
+        matched = true;
+      }
+      el.projectSelect.appendChild(gOpt);
+    }
+
+    if (!projects.length && !curPath && !globalTarget) {
+      const emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "未发现本地项目（点击右侧「选择项目」添加）";
+      el.projectSelect.appendChild(emptyOpt);
+      return;
+    }
+
+    projects.forEach(function (proj) {
+      const opt = document.createElement("option");
+      opt.value = proj.path;
+      const suffix = proj.exists
+        ? (proj.enabled_count > 0 ? (" · 已开 " + proj.enabled_count + " 个") : "")
+        : " (目录不存在)";
+      opt.textContent = proj.name + " — " + proj.path + suffix;
+      if (!proj.exists) opt.disabled = true;
+      if (curPath && pathsEqual(proj.path, curPath)) {
+        opt.selected = true;
+        matched = true;
+      }
+      el.projectSelect.appendChild(opt);
+    });
+
+    if (curPath && !matched) {
+      const curOpt = document.createElement("option");
+      curOpt.value = curPath;
+      curOpt.textContent = curPath;
+      curOpt.selected = true;
+      const anchor = globalTarget ? (el.projectSelect.children[1] || null) : el.projectSelect.firstChild;
+      el.projectSelect.insertBefore(curOpt, anchor);
+    }
+  }
+
+  function renderProjectModalList() {
+    const projects = (state.data && state.data.projects) || [];
+    const globalTarget = (state.data && state.data.global_target) || null;
+    const currentPath = currentWorkspacePath();
+    const q = state.projectSearchQuery.trim().toLowerCase();
+    el.projectModalList.textContent = "";
+
+    const showGlobal = Boolean(
+      globalTarget && (
+        !q ||
+        "全局".includes(q) ||
+        "global".includes(q) ||
+        (globalTarget.display_path || "").toLowerCase().includes(q)
+      )
+    );
+
+    const filtered = projects.filter(function (p) {
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q);
+    });
+
+    if (!showGlobal && !filtered.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = projects.length ? "没有匹配的项目。" : "暂未发现已有项目，请在下方输入自定义项目路径。";
+      el.projectModalList.appendChild(empty);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    if (showGlobal) {
+      const gActive = currentPath === GLOBAL_WORKSPACE_ID;
+      const gItem = document.createElement("button");
+      gItem.type = "button";
+      gItem.className = "project-item" + (gActive ? " is-active" : "");
+
+      const gHead = document.createElement("div");
+      gHead.className = "project-item-head";
+
+      const gName = document.createElement("span");
+      gName.className = "project-item-name";
+      gName.textContent = "全局";
+
+      const gPills = document.createElement("span");
+      gPills.className = "header-actions";
+
+      const gSrcPill = document.createElement("span");
+      gSrcPill.className = "meta-pill global-pill";
+      gSrcPill.textContent = "全局作用域";
+      gPills.appendChild(gSrcPill);
+
+      const gStatusPill = document.createElement("span");
+      gStatusPill.className = "meta-pill";
+      gStatusPill.textContent = globalTarget.enabled_count > 0 ? ("已开 " + globalTarget.enabled_count + " 个") : "未开启";
+      gPills.appendChild(gStatusPill);
+
+      gHead.appendChild(gName);
+      gHead.appendChild(gPills);
+
+      const gPathEl = document.createElement("div");
+      gPathEl.className = "project-item-path";
+      gPathEl.textContent = globalTarget.display_path || "";
+      gPathEl.title = globalTarget.display_path || "";
+
+      gItem.appendChild(gHead);
+      gItem.appendChild(gPathEl);
+      gItem.addEventListener("click", function () {
+        closeProjectModal();
+        switchWorkspace(GLOBAL_WORKSPACE_ID);
+      });
+      frag.appendChild(gItem);
+    }
+    filtered.forEach(function (proj) {
+      const isActive = Boolean(currentPath && pathsEqual(proj.path, currentPath));
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "project-item" + (isActive ? " is-active" : "");
+      item.disabled = !proj.exists;
+
+      const head = document.createElement("div");
+      head.className = "project-item-head";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "project-item-name";
+      nameEl.textContent = proj.name;
+
+      const pills = document.createElement("span");
+      pills.className = "header-actions";
+
+      const srcPill = document.createElement("span");
+      srcPill.className = "meta-pill";
+      srcPill.textContent = proj.source === "antigravity" ? "Antigravity 项目" : "最近打开";
+      pills.appendChild(srcPill);
+
+      const statusPill = document.createElement("span");
+      statusPill.className = "meta-pill";
+      statusPill.textContent = proj.exists ? ("已开 " + proj.enabled_count + " 个") : "目录不存在";
+      pills.appendChild(statusPill);
+
+      head.appendChild(nameEl);
+      head.appendChild(pills);
+
+      const pathEl = document.createElement("div");
+      pathEl.className = "project-item-path";
+      pathEl.textContent = proj.path;
+      pathEl.title = proj.path;
+
+      item.appendChild(head);
+      item.appendChild(pathEl);
+
+      item.addEventListener("click", function () {
+        closeProjectModal();
+        switchWorkspace(proj.path);
+      });
+
+      frag.appendChild(item);
+    });
+
+    el.projectModalList.appendChild(frag);
+  }
+
+  function openProjectModal() {
+    state.projectModalOpen = true;
+    state.projectSearchQuery = "";
+    el.projectSearchInput.value = "";
+    el.customProjectInput.value = "";
+    renderProjectModalList();
+    el.projectModal.classList.remove("hidden");
+    el.projectSearchInput.focus();
+  }
+
+  function closeProjectModal() {
+    state.projectModalOpen = false;
+    el.projectModal.classList.add("hidden");
+  }
+
+  function renderRoots(data) {
+    el.defaultRootInput.value = data.default_root || "";
+    el.rootsList.textContent = "";
+
+    (data.roots || []).forEach(function (r) {
+      const row = document.createElement("div");
+      row.className = "root-item";
+
+      const badge = document.createElement("span");
+      badge.className = "meta-pill";
+      badge.textContent = r.is_default ? "默认" : "附加";
+
+      const pathSpan = document.createElement("span");
+      pathSpan.className = "root-path";
+      pathSpan.textContent = r.path;
+      pathSpan.title = r.path;
+
+      const info = document.createElement("span");
+      info.className = "meta-pill";
+      info.textContent = r.exists ? (r.skill_count + " 个") : "目录不存在";
+
+      row.appendChild(badge);
+      row.appendChild(pathSpan);
+      row.appendChild(info);
+
+      if (!r.is_default) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "danger";
+        delBtn.textContent = "移除";
+        delBtn.addEventListener("click", function () {
+          handleUpdateRoots("remove_extra", r.path);
+        });
+        row.appendChild(delBtn);
+      }
+
+      el.rootsList.appendChild(row);
+    });
+  }
+
+  function renderGroupTabs(skills) {
+    const counts = new Map();
+    let enabledTotal = 0;
+    skills.forEach(function (sk) {
+      counts.set(sk.group, (counts.get(sk.group) || 0) + 1);
+      if (sk.enabled) enabledTotal++;
+    });
+
+    const tabs = [
+      { key: "ALL", label: "全部 (" + skills.length + ")" },
+      { key: "ENABLED", label: (isGlobalWorkspace() ? "全局已开启 (" : "本项目已开启 (") + enabledTotal + ")" },
+    ];
+    counts.forEach(function (cnt, grp) {
+      tabs.push({ key: "GRP:" + grp, label: grp + " (" + cnt + ")" });
+    });
+
+    if (!tabs.some(function (t) { return t.key === state.activeGroup; })) {
+      state.activeGroup = "ALL";
+    }
+
+    el.groupTabs.textContent = "";
+    tabs.forEach(function (tab) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tab-chip" + (state.activeGroup === tab.key ? " active-tab" : "");
+      btn.textContent = tab.label;
+      btn.addEventListener("click", function () {
+        state.activeGroup = tab.key;
+        renderGroupTabs(skills);
+        renderSkillList();
+      });
+      el.groupTabs.appendChild(btn);
+    });
+  }
+
+  function getFilteredSkills() {
+    if (!state.data) return [];
+    const q = state.searchQuery.trim().toLowerCase();
+    return state.data.skills.filter(function (sk) {
+      if (state.activeGroup === "ENABLED" && !sk.enabled) return false;
+      if (state.activeGroup.startsWith("GRP:") && sk.group !== state.activeGroup.slice(4)) return false;
+      if (!q) return true;
+      return (
+        sk.name.toLowerCase().includes(q) ||
+        sk.dir_name.toLowerCase().includes(q) ||
+        sk.group.toLowerCase().includes(q) ||
+        (sk.description || "").toLowerCase().includes(q)
+      );
+    });
+  }
+
+  function renderSkillList() {
+    const data = state.data;
+    el.skillList.textContent = "";
+    if (!data) return;
+
+    const filtered = getFilteredSkills();
+    if (filtered.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty-state";
+      empty.textContent = data.skills.length === 0
+        ? "当前 Skill 目录中暂无技能，请点击右上角「目录设置」修改默认目录或添加本地 Skill 目录。"
+        : "没有匹配的 Skill。";
+      el.skillList.appendChild(empty);
+      return;
+    }
+
+    const canSelect = Boolean(state.hostCapabilities.updateModelContext || state.hostCapabilities.message);
+    const hasValidWorkspace = Boolean(data.workspace && data.workspace.valid);
+    const frag = document.createDocumentFragment();
+
+    filtered.forEach(function (sk) {
+      const card = document.createElement("div");
+      card.className = "skill-card" + (sk.enabled ? " is-enabled" : "");
+
+      const main = document.createElement("div");
+      main.className = "skill-main";
+
+      const head = document.createElement("div");
+      head.className = "skill-head";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "skill-name";
+      nameEl.textContent = sk.name;
+
+      const groupEl = document.createElement("span");
+      groupEl.className = "skill-group";
+      groupEl.textContent = sk.group;
+
+      head.appendChild(nameEl);
+      head.appendChild(groupEl);
+
+      if (sk.native_global) {
+        const nativeEl = document.createElement("span");
+        nativeEl.className = "skill-group native-badge";
+        nativeEl.textContent = "原生全局";
+        nativeEl.title = "该 Skill 源文件直接位于全局目录中，默认全局生效（只读受保护）";
+        head.appendChild(nativeEl);
+      }
+
+      if (sk.dependencies && sk.dependencies.length > 0) {
+        const depEl = document.createElement("span");
+        depEl.className = "skill-group";
+        const depNames = sk.dependencies.map(function (d) { return d.name; });
+        depEl.textContent = depNames.length === 1
+          ? ("联动: " + depNames[0])
+          : ("联动 " + depNames.length + " 项");
+        depEl.title = "前置联动 Skill: " + depNames.join(", ");
+        head.appendChild(depEl);
+      }
+
+      const descEl = document.createElement("div");
+      descEl.className = "skill-desc";
+      descEl.textContent = sk.description || sk.skill_md_path;
+      descEl.title = sk.description || sk.skill_md_path;
+
+      main.appendChild(head);
+      main.appendChild(descEl);
+
+      const controls = document.createElement("div");
+      controls.className = "skill-controls";
+
+      if (canSelect) {
+        const isPicked = state.selectedIds.has(sk.id);
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button";
+        pickBtn.className = isPicked ? "active-tab" : "";
+        pickBtn.textContent = isPicked ? "已选" : "点选";
+        pickBtn.addEventListener("click", function () {
+          if (state.selectedIds.has(sk.id)) {
+            state.selectedIds.delete(sk.id);
+          } else {
+            state.selectedIds.add(sk.id);
+            if (el.autoLinkCheckbox.checked && sk.dependencies && sk.dependencies.length > 0) {
+              const linkedNames = [];
+              sk.dependencies.forEach(function (dep) {
+                if (!state.selectedIds.has(dep.id)) {
+                  state.selectedIds.add(dep.id);
+                  linkedNames.push(dep.name);
+                }
+              });
+              if (linkedNames.length > 0) {
+                setStatus("已点选 " + sk.name + "（自动联动: " + linkedNames.join(", ") + "）", "success");
+              }
+            }
+          }
+          renderSkillList();
+          renderTray();
+        });
+        controls.appendChild(pickBtn);
+      }
+
+      const isNativeGlobal = Boolean(sk.native_global);
+      const switchLabel = document.createElement("label");
+      switchLabel.className = "switch";
+      if (isNativeGlobal) {
+        switchLabel.title = "原生全局 Skill 默认生效，受保护不可关闭";
+      } else if (!hasValidWorkspace) {
+        switchLabel.title = "请先在上方选择有效的项目后再切换开关";
+      } else if (isGlobalWorkspace()) {
+        switchLabel.title = "开启或关闭全局对此 Skill 的常驻加载（写入轻量代理到全局目录）";
+      } else {
+        switchLabel.title = "开启或关闭本项目对此 Skill 的常驻加载";
+      }
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = Boolean(sk.enabled);
+      checkbox.disabled = !hasValidWorkspace || isNativeGlobal;
+      checkbox.addEventListener("change", function () {
+        handleToggleSkill(sk, checkbox.checked, checkbox);
+      });
+
+      const slider = document.createElement("span");
+      slider.className = "slider";
+
+      switchLabel.appendChild(checkbox);
+      switchLabel.appendChild(slider);
+      controls.appendChild(switchLabel);
+
+      card.appendChild(main);
+      card.appendChild(controls);
+      frag.appendChild(card);
+    });
+
+    el.skillList.appendChild(frag);
+  }
+
+  function renderTray() {
+    const canContext = Boolean(state.hostCapabilities.updateModelContext);
+    const canMsg = Boolean(state.hostCapabilities.message);
+    if ((!canContext && !canMsg) || state.selectedIds.size === 0 || !state.data) {
+      el.attachTray.classList.add("hidden");
+      return;
+    }
+
+    const byId = new Map(state.data.skills.map(function (s) { return [s.id, s]; }));
+    const selected = [];
+    state.selectedIds.forEach(function (id) {
+      if (byId.has(id)) selected.push(byId.get(id));
+      else state.selectedIds.delete(id);
+    });
+
+    if (selected.length === 0) {
+      el.attachTray.classList.add("hidden");
+      return;
+    }
+
+    el.attachTray.classList.remove("hidden");
+    el.trayTitle.textContent = "已点选 " + selected.length + " 个 Skill";
+    el.attachContextBtn.classList.toggle("hidden", !canContext);
+    el.sendRunBtn.classList.toggle("hidden", !canMsg);
+
+    el.trayPills.textContent = "";
+    selected.forEach(function (sk) {
+      const pill = document.createElement("span");
+      pill.className = "pill-tag";
+      pill.textContent = sk.name;
+
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "pill-remove";
+      rm.textContent = "×";
+      rm.addEventListener("click", function () {
+        state.selectedIds.delete(sk.id);
+        renderSkillList();
+        renderTray();
+      });
+      pill.appendChild(rm);
+      el.trayPills.appendChild(pill);
+    });
+  }
+
+  async function switchWorkspace(wsPath) {
+    const switchingGlobal = wsPath === GLOBAL_WORKSPACE_ID;
+    const seq = nextStateSeq();
+    try {
+      setStatus(switchingGlobal ? "正在切换到全局..." : "正在切换项目...", "");
+      const res = await callServerTool("sm_get_state", {
+        workspace_path: wsPath || undefined,
+        force_refresh: false,
+      });
+      if (!applyState(res.structuredContent, seq)) return;
+      const ws = res.structuredContent.workspace;
+      if (ws && ws.valid) {
+        setStatus(
+          ws.is_global
+            ? ("已切换到全局: " + (ws.display_path || ws.path))
+            : ("已切换到项目: " + ws.path),
+          "success"
+        );
+      } else {
+        setStatus((ws && ws.error) || "项目路径无效", "error");
+      }
+    } catch (err) {
+      if (seq === state.requestSeq) {
+        renderProjectSelect(
+          (state.data && state.data.projects) || [],
+          currentWorkspacePath(),
+          (state.data && state.data.global_target) || null
+        );
+        setStatus("切换项目失败: " + err.message, "error");
+      }
+    }
+  }
+
+  async function refreshState(forceRefresh) {
+    const seq = nextStateSeq();
+    try {
+      setStatus("正在扫描本地 Skill...", "");
+      const ws = currentWorkspacePath();
+      const res = await callServerTool("sm_get_state", {
+        workspace_path: ws || undefined,
+        force_refresh: Boolean(forceRefresh),
+      });
+      if (!applyState(res.structuredContent, seq)) return;
+      setStatus("已刷新 (" + res.structuredContent.skills.length + " 个 Skill)", "success");
+    } catch (err) {
+      if (seq === state.requestSeq) {
+        setStatus("刷新失败: " + err.message, "error");
+      }
+    }
+  }
+
+  async function handleToggleSkill(sk, nextEnabled, checkboxEl) {
+    const ws = currentWorkspacePath();
+    if (!ws) {
+      checkboxEl.checked = !nextEnabled;
+      setStatus("请先选择有效项目", "error");
+      return;
+    }
+    const seq = nextStateSeq();
+    const prev = sk.enabled;
+    sk.enabled = nextEnabled;
+    try {
+      setStatus("正在更新 " + sk.name + "...", "");
+      const res = await callServerTool("sm_toggle_skill", {
+        workspace_path: ws,
+        parent_dir: sk.parent_dir,
+        dir_name: sk.dir_name,
+        enabled: nextEnabled,
+        auto_link: el.autoLinkCheckbox.checked,
+      });
+      if (!applyState(res.structuredContent, seq)) return;
+      const linked = res.structuredContent.auto_linked || [];
+      if (nextEnabled && linked.length > 0) {
+        setStatus("已开启: " + sk.name + "（自动联动: " + linked.join(", ") + "）", "success");
+      } else {
+        setStatus((nextEnabled ? "已开启: " : "已关闭: ") + sk.name, "success");
+      }
+    } catch (err) {
+      sk.enabled = prev;
+      if (seq === state.requestSeq) {
+        renderSkillList();
+        setStatus("切换失败: " + err.message, "error");
+      }
+    }
+  }
+
+  async function handleUpdateRoots(action, path) {
+    const seq = nextStateSeq();
+    try {
+      setStatus("正在更新目录设置...", "");
+      const ws = currentWorkspacePath();
+      const res = await callServerTool("sm_update_roots", {
+        action: action,
+        path: path || undefined,
+        workspace_path: ws || undefined,
+      });
+      if (applyState(res.structuredContent, seq)) {
+        setStatus("目录设置已更新", "success");
+      }
+      return true;
+    } catch (err) {
+      if (seq === state.requestSeq) {
+        setStatus("目录更新失败: " + err.message, "error");
+      }
+      return false;
+    }
+  }
+
+  async function handleClearProject() {
+    const ws = currentWorkspacePath();
+    if (!ws) return;
+    const isGlobal = isGlobalWorkspace();
+    const seq = nextStateSeq();
+    try {
+      setStatus(isGlobal ? "正在清理全局托管技能开关..." : "正在清理本项目技能开关...", "");
+      const res = await callServerTool("sm_clear_project", { workspace_path: ws });
+      if (!applyState(res.structuredContent, seq)) return;
+      setStatus(
+        isGlobal
+          ? "已清理全局托管技能开关（原生全局 Skill 未受影响）"
+          : "已清理本项目技能开关",
+        "success"
+      );
+    } catch (err) {
+      if (seq === state.requestSeq) {
+        setStatus("清理失败: " + err.message, "error");
+      }
+    }
+  }
+
+  async function handleAttachOrSend(mode) {
+    if (state.selectedIds.size === 0) return;
+    try {
+      setStatus("正在生成 Skill 调用上下文...", "");
+      const res = await callServerTool("sm_build_context", {
+        skill_ids: Array.from(state.selectedIds),
+        auto_link: el.autoLinkCheckbox.checked,
+      });
+      const text = res.structuredContent.context_text;
+      if (mode === "context") {
+        await sendRpc("ui/update-model-context", {
+          content: [{ type: "text", text: text }],
+        });
+        setStatus("已附加到下一条消息，请继续输入你的需求并发送", "success");
+      } else {
+        await sendRpc("ui/message", {
+          role: "user",
+          content: [{ type: "text", text: text }],
+        });
+        setStatus("已发送到当前对话", "success");
+      }
+    } catch (err) {
+      setStatus("发送失败: " + err.message, "error");
+    }
+  }
+
+  // Event bindings
+  el.toggleRootsBtn.addEventListener("click", function () {
+    state.rootsOpen = !state.rootsOpen;
+    el.rootsPanel.classList.toggle("hidden", !state.rootsOpen);
+    el.toggleRootsBtn.classList.toggle("active-tab", state.rootsOpen);
+  });
+
+  el.refreshBtn.addEventListener("click", function () { refreshState(true); });
+  el.projectSelect.addEventListener("change", function () {
+    if (el.projectSelect.value) {
+      switchWorkspace(el.projectSelect.value);
+    }
+  });
+  el.openProjectModalBtn.addEventListener("click", openProjectModal);
+  el.closeProjectModalBtn.addEventListener("click", closeProjectModal);
+  el.projectModal.addEventListener("click", function (e) {
+    if (e.target === el.projectModal) closeProjectModal();
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && state.projectModalOpen) closeProjectModal();
+  });
+  el.projectSearchInput.addEventListener("input", function () {
+    state.projectSearchQuery = el.projectSearchInput.value;
+    renderProjectModalList();
+  });
+  el.applyCustomProjectBtn.addEventListener("click", function () {
+    const val = el.customProjectInput.value.trim();
+    if (!val) return;
+    closeProjectModal();
+    switchWorkspace(val);
+  });
+  el.customProjectInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      const val = el.customProjectInput.value.trim();
+      if (!val) return;
+      closeProjectModal();
+      switchWorkspace(val);
+    }
+  });
+  el.clearProjectBtn.addEventListener("click", handleClearProject);
+
+  el.saveDefaultRootBtn.addEventListener("click", function () {
+    handleUpdateRoots("set_default", el.defaultRootInput.value.trim());
+  });
+  el.resetDefaultBtn.addEventListener("click", function () {
+    handleUpdateRoots("reset_default");
+  });
+  el.addExtraRootBtn.addEventListener("click", function () {
+    const val = el.extraRootInput.value.trim();
+    if (!val) return;
+    handleUpdateRoots("add_extra", val).then(function (ok) {
+      if (ok) el.extraRootInput.value = "";
+    });
+  });
+
+  el.searchInput.addEventListener("input", function () {
+    state.searchQuery = el.searchInput.value;
+    renderSkillList();
+  });
+
+  el.clearSelectedBtn.addEventListener("click", function () {
+    state.selectedIds.clear();
+    renderSkillList();
+    renderTray();
+    if (state.hostCapabilities.updateModelContext) {
+      sendRpc("ui/update-model-context", { content: [] }).catch(function () {});
+    }
+  });
+  el.attachContextBtn.addEventListener("click", function () { handleAttachOrSend("context"); });
+  el.sendRunBtn.addEventListener("click", function () { handleAttachOrSend("message"); });
+
+  async function init() {
+    try {
+      const initRes = await sendRpc("ui/initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        appInfo: { name: "agy-skill-manager", version: "1.0.0" },
+        appCapabilities: { availableDisplayModes: ["inline"] },
+      });
+      if (initRes) {
+        state.hostCapabilities = initRes.hostCapabilities || {};
+        applyHostContext(initRes.hostContext);
+      }
+      sendNotify("ui/notifications/initialized", {});
+      if (!state.data) {
+        await refreshState(false);
+      }
+    } catch (err) {
+      setStatus("初始化连接失败: " + err.message, "error");
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
