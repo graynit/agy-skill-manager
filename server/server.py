@@ -296,6 +296,14 @@ class SkillManagerServer:
             raise ValueError(f"Invalid argument '{key}': expected boolean.")
         return val
 
+    @classmethod
+    def _resolve_auto_link(cls, args: dict[str, Any]) -> bool:
+        if args.get("auto_link") is not None:
+            return cls._opt_bool(args, "auto_link", True)
+        if args.get("include_shared") is not None:
+            return cls._opt_bool(args, "include_shared", True)
+        return True
+
     def _call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
         raw_args = params.get("arguments")
@@ -325,11 +333,7 @@ class SkillManagerServer:
                 return self._tool_ok(f"Loaded {len(state['skills'])} skills.", state)
 
             if name == "sm_toggle_skill":
-                auto_link_val = (
-                    self._opt_bool(args, "auto_link", True)
-                    if "auto_link" in args
-                    else self._opt_bool(args, "include_shared", True)
-                )
+                auto_link_val = self._resolve_auto_link(args)
                 state = self.store.set_project_skill(
                     self._req_str(args, "workspace_path"),
                     self._req_str(args, "parent_dir"),
@@ -340,11 +344,7 @@ class SkillManagerServer:
                 return self._tool_ok("Updated project skill toggle.", state)
 
             if name == "sm_batch_toggle":
-                auto_link_val = (
-                    self._opt_bool(args, "auto_link", True)
-                    if "auto_link" in args
-                    else self._opt_bool(args, "include_shared", True)
-                )
+                auto_link_val = self._resolve_auto_link(args)
                 raw_items = args.get("items")
                 if not isinstance(raw_items, list):
                     raise ValueError("Invalid argument 'items': expected array.")
@@ -387,7 +387,7 @@ class SkillManagerServer:
                 return self._tool_ok(ctx["context_text"], ctx)
 
             return self._tool_error(f"Unknown tool: {name}")
-        except (KeyError, ValueError, TypeError, OSError) as exc:
+        except (KeyError, ValueError, TypeError, OSError, RuntimeError) as exc:
             return self._tool_error(str(exc))
 
     @staticmethod
@@ -415,10 +415,20 @@ class SkillManagerServer:
         return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": code, "message": message}}
 
 
+def _write_json_line(payload: dict[str, Any]) -> bool:
+    """Write one newline-delimited pure-ASCII JSON-RPC message to stdout; return False on pipe/write OSError."""
+    try:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=True) + "\n")
+        sys.stdout.flush()
+        return True
+    except OSError:
+        return False
+
+
 def run_stdio(data_dir: str | None = None, global_skills_dir: str | None = None) -> None:
     """Run newline-delimited JSON-RPC over stdin/stdout."""
     if hasattr(sys.stdin, "reconfigure"):
-        sys.stdin.reconfigure(encoding="utf-8")
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 
@@ -432,18 +442,19 @@ def run_stdio(data_dir: str | None = None, global_skills_dir: str | None = None)
         try:
             msg = json.loads(line)
         except json.JSONDecodeError as exc:
-            resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}
-            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            if not _write_json_line({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}):
+                return
             continue
 
         if not isinstance(msg, dict):
+            if not _write_json_line({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: expected JSON object."}}):
+                return
             continue
 
         resp = server.handle_message(msg)
         if resp is not None:
-            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
-            sys.stdout.flush()
+            if not _write_json_line(resp):
+                return
 
 
 def main() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -41,7 +43,11 @@ class TestSecurity(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="sm_sec_"))
-        self.store = SkillStore(data_dir=self.tmp / "data")
+        self.store = SkillStore(
+            data_dir=self.tmp / "data",
+            projects_dir=self.tmp / "projects",
+            global_skills_dir=self.tmp / "global_skills",
+        )
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -167,7 +173,11 @@ class TestUsability(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="sm_use_"))
-        self.store = SkillStore(data_dir=self.tmp / "data")
+        self.store = SkillStore(
+            data_dir=self.tmp / "data",
+            projects_dir=self.tmp / "projects",
+            global_skills_dir=self.tmp / "global_skills",
+        )
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -318,7 +328,14 @@ class TestUsability(unittest.TestCase):
 
     def test_real_nature_skills_detect_shared_via_generic_refs(self) -> None:
         real_skills = Path(r"h:\AI_project\skills")
-        if not (real_skills / "nature-skills" / "nature-writing" / "SKILL.md").is_file():
+        has_fixture = any(
+            p.is_file()
+            for p in (
+                real_skills / "nature-skills" / "nature-writing" / "SKILL.md",
+                real_skills / "nature-skills" / "skills" / "nature-writing" / "SKILL.md",
+            )
+        )
+        if not has_fixture:
             self.skipTest("h:\\AI_project\\skills\\nature-skills fixture not present")
 
         self.store.update_roots(action="set_default", path=str(real_skills))
@@ -455,7 +472,11 @@ class TestStability(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="sm_stab_"))
-        self.store = SkillStore(data_dir=self.tmp / "data")
+        self.store = SkillStore(
+            data_dir=self.tmp / "data",
+            projects_dir=self.tmp / "projects",
+            global_skills_dir=self.tmp / "global_skills",
+        )
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -554,6 +575,8 @@ class TestStability(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             )
             self.assertEqual(install_res.returncode, 0, install_res.stderr)
@@ -593,6 +616,8 @@ class TestStability(unittest.TestCase):
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 check=False,
             )
             self.assertEqual(uninstall_res.returncode, 0, uninstall_res.stderr)
@@ -866,7 +891,11 @@ class TestPerformance(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="sm_perf_"))
-        self.store = SkillStore(data_dir=self.tmp / "data")
+        self.store = SkillStore(
+            data_dir=self.tmp / "data",
+            projects_dir=self.tmp / "projects",
+            global_skills_dir=self.tmp / "global_skills",
+        )
         self.root = self.tmp / "skills_200"
         for i in range(200):
             grp = self.root / f"group-{i // 25}"
@@ -1071,6 +1100,815 @@ class TestMcpStdioE2E(unittest.TestCase):
             if proc.stderr and not proc.stderr.closed:
                 proc.stderr.close()
             self.assertEqual(proc.returncode, 0, f"Unexpected exit {proc.returncode}: {stderr_out}")
+
+
+class TestBugFixesAndGitExclude(unittest.TestCase):
+    """Verify Python 3.9 lstat compat, TCC PermissionError resilience, proxy path rules, .git/info/exclude, and repo grouping."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="sm_bugs_"))
+        self.projects_dir = self.tmp / "projects"
+        self.projects_dir.mkdir()
+        self.global_dir = self.tmp / "global_skills"
+        self.global_dir.mkdir()
+        self.store = SkillStore(
+            data_dir=self.tmp / "data",
+            projects_dir=self.projects_dir,
+            global_skills_dir=self.global_dir,
+        )
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_python39_stat_compat_and_global_dir_signature(self) -> None:
+        for py_file in (SERVER_DIR / "skill_store.py", SERVER_DIR / "server.py"):
+            src_text = py_file.read_text(encoding="utf-8")
+            for idx, line in enumerate(src_text.splitlines(), start=1):
+                if "follow_symlinks=" in line:
+                    self.assertIn(
+                        "entry.",
+                        line,
+                        f"Non-DirEntry follow_symlinks= found at {py_file.name}:{idx}: {line.strip()}",
+                    )
+        self.assertIn("sk_md.lstat()", (SERVER_DIR / "skill_store.py").read_text(encoding="utf-8"))
+
+        _make_skill(self.global_dir, "native-global-sk", desc="Native global skill")
+        self.store.update_roots(action="set_default", path=str(self.global_dir))
+        orig_stat = Path.stat
+
+        def py39_stat(path_self: Path, *args, **kwargs):
+            frame = inspect.currentframe()
+            caller_file = frame.f_back.f_code.co_filename if frame and frame.f_back else ""
+            if "follow_symlinks" in kwargs and not caller_file.endswith("pathlib.py"):
+                raise TypeError("Path.stat() got an unexpected keyword argument 'follow_symlinks'")
+            return orig_stat(path_self, *args, **kwargs)
+
+        with unittest.mock.patch.object(Path, "stat", py39_stat):
+            sig = self.store._global_dir_signature()
+            self.assertTrue(sig[1])
+            self.assertEqual(sig[3], 1)
+            state = self.store.get_state(GLOBAL_WORKSPACE_ID)
+            self.assertEqual(len(state["skills"]), 1)
+            self.assertEqual(state["skills"][0]["dir_name"], "native-global-sk")
+
+    def test_tcc_permission_error_resilience(self) -> None:
+        ws_ok = self.tmp / "ws_ok"
+        ws_locked = self.tmp / "ws_locked"
+        ws_recent_locked = self.tmp / "ws_recent_locked"
+        ws_ok.mkdir()
+        ws_locked.mkdir()
+        ws_recent_locked.mkdir()
+
+        self.store.record_workspace(str(ws_recent_locked))
+        # Prime settings cache and then invalidate when testing miss
+        self.assertEqual(len(self.store.load_settings()["recent_workspaces"]), 1)
+
+        (self.projects_dir / "ok.json").write_text(
+            json.dumps({"id": "ok", "name": "OkProj", "projectResources": {"resources": [{"folderUri": ws_ok.as_uri()}]}}),
+            encoding="utf-8",
+        )
+        (self.projects_dir / "locked.json").write_text(
+            json.dumps({"id": "lk", "name": "LockedProj", "projectResources": {"resources": [{"folderUri": ws_locked.as_uri()}]}}),
+            encoding="utf-8",
+        )
+
+        root = self.tmp / "skills_perm"
+        _make_skill(root, "ok-skill")
+        locked_sub = _make_skill(root, "locked-sub")
+        locked_proxy = _make_skill(ws_ok / ".agents" / "skills", "locked-proxy")
+        self.store.update_roots(action="set_default", path=str(root))
+        self.store.set_project_skill(str(ws_ok), str(root), "ok-skill", True)
+
+        locked_norm_set = {
+            os.path.normcase(os.path.normpath(str(ws_locked.resolve()))),
+            os.path.normcase(os.path.normpath(str(ws_recent_locked.resolve()))),
+            os.path.normcase(os.path.normpath(str((locked_sub / "SKILL.md").resolve()))),
+            os.path.normcase(os.path.normpath(str((locked_proxy / "SKILL.md").resolve()))),
+        }
+
+        def is_locked(p: Path) -> bool:
+            return os.path.normcase(os.path.normpath(str(p))) in locked_norm_set
+
+        orig_exists = Path.exists
+        orig_is_dir = Path.is_dir
+        orig_is_file = Path.is_file
+
+        def guarded_exists(p: Path) -> bool:
+            if is_locked(p):
+                raise PermissionError(1, "Operation not permitted", str(p))
+            return orig_exists(p)
+
+        def guarded_is_dir(p: Path) -> bool:
+            if is_locked(p):
+                raise PermissionError(1, "Operation not permitted", str(p))
+            return orig_is_dir(p)
+
+        def guarded_is_file(p: Path) -> bool:
+            if is_locked(p):
+                raise PermissionError(1, "Operation not permitted", str(p))
+            return orig_is_file(p)
+
+        with unittest.mock.patch.object(Path, "exists", guarded_exists), \
+             unittest.mock.patch.object(Path, "is_dir", guarded_is_dir), \
+             unittest.mock.patch.object(Path, "is_file", guarded_is_file):
+            # validate_dir_path must not raise PermissionError when must_exist=False
+            self.assertEqual(
+                os.path.normcase(str(validate_dir_path(str(ws_locked), must_exist=False))),
+                os.path.normcase(str(ws_locked.resolve())),
+            )
+            with self.assertRaises(ValueError) as ctx:
+                validate_dir_path(str(ws_locked), must_exist=True)
+            self.assertIn("not accessible", str(ctx.exception))
+
+            # Cache hit & cache miss load_settings must skip inaccessible recent_workspaces while keeping accessible ones
+            self.assertEqual(self.store.load_settings()["recent_workspaces"], [str(ws_ok.resolve())])
+            self.store._settings_cache = None
+            self.assertEqual(self.store.load_settings()["recent_workspaces"], [str(ws_ok.resolve())])
+
+            # discover_projects marks locked project inaccessible without blocking OkProj
+            projects = self.store.discover_projects()
+            by_name = {p["name"]: p for p in projects}
+            self.assertTrue(by_name["OkProj"]["exists"])
+            self.assertFalse(by_name["OkProj"]["inaccessible"])
+            self.assertFalse(by_name["LockedProj"]["exists"])
+            self.assertTrue(by_name["LockedProj"]["inaccessible"])
+
+            # scan_skills & get_project_enabled_map skip locked subdirectories cleanly
+            scanned = self.store.scan_skills(force_refresh=True)
+            self.assertEqual([s["dir_name"] for s in scanned["skills"]], ["ok-skill"])
+            enabled_map = self.store.get_project_enabled_map(str(ws_ok))
+            self.assertEqual(len(enabled_map["enabled_keys"]), 1)
+
+    def test_proxy_path_rules_and_git_info_exclude(self) -> None:
+        root = self.tmp / "repo_root"
+        skills_container = root / "nature-skills" / "skills"
+        shared_dir = _make_skill(skills_container, "nature-shared", desc="Shared base rules")
+        fig_dir = skills_container / "nature-figure"
+        (fig_dir / "scripts").mkdir(parents=True)
+        (fig_dir / "references").mkdir(parents=True)
+        (fig_dir / "static").mkdir(parents=True)
+        (fig_dir / "scripts" / "plot.py").write_text("print('ok')\n", encoding="utf-8")
+        (fig_dir / "references" / "guide.md").write_text("# guide\n", encoding="utf-8")
+        (fig_dir / "static" / "rules.md").write_text("# rules\n", encoding="utf-8")
+        (fig_dir / "manifest.yaml").write_text("version: 1\n", encoding="utf-8")
+        (fig_dir / "SKILL.md").write_text(
+            "---\nname: nature-figure\ndescription: Figure skill\n---\n\nSee ../nature-shared/SKILL.md and scripts/plot.py\n",
+            encoding="utf-8",
+        )
+
+        self.store.update_roots(action="set_default", path=str(root))
+
+        # 1. Standard git workspace
+        ws = self.tmp / "git_ws"
+        ws.mkdir()
+        git_bin = shutil.which("git")
+        if git_bin:
+            subprocess.run([git_bin, "init"], cwd=str(ws), capture_output=True, check=True)
+        else:
+            (ws / ".git" / "info").mkdir(parents=True)
+        exclude_file = ws / ".git" / "info" / "exclude"
+        exclude_file.parent.mkdir(parents=True, exist_ok=True)
+        exclude_file.write_text("# user header\n*.log\n", encoding="utf-8")
+
+        self.store.set_project_skill(str(ws), str(skills_container), "nature-figure", True, auto_link=True)
+        proxy_text = (ws / ".agents" / "skills" / "nature-figure" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("Path Resolution Rules (MANDATORY)", proxy_text)
+        self.assertIn(f"Real `<SKILL_ROOT>`: `{fig_dir.resolve()}`", proxy_text)
+        self.assertIn(f"Real `<SKILL_PARENT>`: `{skills_container.resolve()}`", proxy_text)
+        self.assertIn(".agents/skills/nature-figure", proxy_text)
+        for token in ("scripts/", "references/", "static/", "manifest.yaml"):
+            self.assertIn(token, proxy_text)
+        self.assertIn(str(shared_dir.resolve()), proxy_text)
+
+        excl_text = exclude_file.read_text(encoding="utf-8")
+        self.assertIn("*.log", excl_text)
+        self.assertIn("# managed-by: agy-skill-manager", excl_text)
+        self.assertIn("/.agents/skills/", excl_text)
+
+        # Idempotent on subsequent enable
+        self.store.set_project_skill(str(ws), str(skills_container), "nature-shared", True, auto_link=False)
+        self.assertEqual(exclude_file.read_text(encoding="utf-8").count("/.agents/skills/"), 1)
+
+        if git_bin:
+            status_res = subprocess.run(
+                [git_bin, "status", "--porcelain"],
+                cwd=str(ws),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(status_res.stdout.strip(), "", f"Git workspace polluted: {status_res.stdout}")
+
+        # Clearing removes managed exclude block while keeping user rules
+        self.store.clear_project_skills(str(ws))
+        after_clear = exclude_file.read_text(encoding="utf-8")
+        self.assertIn("*.log", after_clear)
+        self.assertNotIn("/.agents/skills/", after_clear)
+        self.assertNotIn("# managed-by: agy-skill-manager", after_clear)
+
+        # 2. Nested sub-project + file-based worktree .git with commondir
+        wt_root = self.tmp / "wt_repo"
+        wt_sub = wt_root / "packages" / "app"
+        wt_sub.mkdir(parents=True)
+        common_git = self.tmp / "common_git_dir"
+        worktree_git = common_git / "worktrees" / "wt1"
+        (common_git / "info").mkdir(parents=True)
+        worktree_git.mkdir(parents=True)
+        (worktree_git / "commondir").write_text("../..\n", encoding="utf-8")
+        (wt_root / ".git").write_text(f"gitdir: {worktree_git}\n", encoding="utf-8")
+
+        self.store.set_project_skill(str(wt_sub), str(skills_container), "nature-shared", True, auto_link=False)
+        wt_excl = (common_git / "info" / "exclude").read_text(encoding="utf-8")
+        self.assertIn("/packages/app/.agents/skills/", wt_excl)
+        # Multi-worktree repos intentionally preserve shared common_git_dir/info/exclude on disable/clear
+        self.store.set_project_skill(str(wt_sub), str(skills_container), "nature-shared", False, auto_link=False)
+        self.assertIn("/packages/app/.agents/skills/", (common_git / "info" / "exclude").read_text(encoding="utf-8"))
+
+        # 3. Global mode never writes .git/info/exclude
+        self.store.set_project_skill(GLOBAL_WORKSPACE_ID, str(skills_container), "nature-shared", True, auto_link=False)
+        self.assertFalse((self.global_dir / ".git").exists())
+
+    def test_repo_root_folder_grouping(self) -> None:
+        root_main = self.tmp / "my_skills"
+        _make_skill(root_main / "nature-skills" / "skills", "nature-figure")
+        _make_skill(root_main / "nature-skills", "nature-writing")
+        _make_skill(root_main, "math-modeling")
+        _make_skill(root_main / "skills" / "awesome-pack", "demo-tool")
+
+        extra_repo = self.tmp / "repo-pack"
+        _make_skill(extra_repo / "skills", "pack-tool")
+
+        self.store.update_roots(action="set_default", path=str(root_main))
+        self.store.update_roots(action="add_extra", path=str(extra_repo))
+
+        state = self.store.scan_skills(force_refresh=True)
+        groups = {s["dir_name"]: s["group"] for s in state["skills"]}
+        self.assertEqual(groups["nature-figure"], "nature-skills")
+        self.assertEqual(groups["nature-writing"], "nature-skills")
+        self.assertEqual(groups["math-modeling"], "my_skills")
+        self.assertEqual(groups["demo-tool"], "awesome-pack")
+        self.assertEqual(groups["pack-tool"], "repo-pack")
+
+
+class TestAuditHardeningAndCaching(unittest.TestCase):
+    """Regression suite for security hardening, layered caching, worktrees, frontmatter, and scripts."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="sm_audit_"))
+        self.projects_dir = self.tmp / "projects"
+        self.global_dir = self.tmp / "global_skills"
+        self.projects_dir.mkdir(parents=True)
+        self.global_dir.mkdir(parents=True)
+        self.store = SkillStore(
+            data_dir=self.tmp / "data",
+            projects_dir=self.projects_dir,
+            global_skills_dir=self.global_dir,
+        )
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _create_dir_link(link_path: Path, target_path: Path) -> bool:
+        if os.name == "nt":
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link_path), str(target_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            return res.returncode == 0
+        try:
+            os.symlink(str(target_path), str(link_path), target_is_directory=True)
+            return True
+        except OSError:
+            return False
+
+    def test_rejects_windows_drive_ads_reserved_and_control_dir_names(self) -> None:
+        ws = self.tmp / "ws"
+        ws.mkdir()
+        root = self.tmp / "skills"
+        _make_skill(root, "valid-sk")
+        self.store.update_roots(action="set_default", path=str(root))
+
+        bad_names = ["D:evil", "C:evil", "foo:bar", "foo\x00bar", "CON", "aux.txt", "NUL", "bad.", "foo\nbar"]
+        for bad in bad_names:
+            for enabled in (True, False):
+                with self.assertRaises(ValueError, msg=f"Should reject {bad!r} (enabled={enabled})"):
+                    self.store.set_project_skill(str(ws), str(root), bad, enabled)
+
+    def test_refuses_symlink_and_junction_in_skills_dir(self) -> None:
+        from skill_store import _render_proxy_skill_md
+
+        ws = self.tmp / "ws_link"
+        skills_dir = ws / ".agents" / "skills"
+        skills_dir.mkdir(parents=True)
+        root = self.tmp / "skills_src"
+        _make_skill(root, "ext-link")
+        self.store.update_roots(action="set_default", path=str(root))
+
+        external_target = self.tmp / "external_sensitive"
+        external_target.mkdir()
+        keep_file = external_target / "keep.txt"
+        keep_file.write_text("must not delete", encoding="utf-8")
+        # Plant a managed proxy header inside external target so symlink/junction following would be catastrophic.
+        (external_target / "SKILL.md").write_text(
+            _render_proxy_skill_md("ext-link", "desc", root, "ext-link"),
+            encoding="utf-8",
+        )
+
+        link_path = skills_dir / "ext-link"
+        if not self._create_dir_link(link_path, external_target):
+            self.skipTest("Directory symlink/junction creation not permitted in environment")
+
+        with self.assertRaises(ValueError):
+            self.store.set_project_skill(str(ws), str(root), "ext-link", True)
+
+        # clear_project_skills must ignore the symlink/junction and preserve external target files
+        self.store.clear_project_skills(str(ws))
+        self.assertTrue(keep_file.is_file())
+        self.assertEqual(keep_file.read_text(encoding="utf-8"), "must not delete")
+
+        # Symlinked/junctioned skills_dir itself must be refused by both toggle and clear
+        ws_linked_sd = self.tmp / "ws_linked_sd"
+        (ws_linked_sd / ".agents").mkdir(parents=True)
+        if self._create_dir_link(ws_linked_sd / ".agents" / "skills", external_target):
+            with self.assertRaises(ValueError):
+                self.store.set_project_skill(str(ws_linked_sd), str(root), "ext-link", True)
+            with self.assertRaises(ValueError):
+                self.store.clear_project_skills(str(ws_linked_sd))
+            self.assertTrue(keep_file.is_file())
+
+    def test_uninstall_scripts_guard_ancestors_and_reparse_points(self) -> None:
+        if os.name == "nt":
+            ancestor = str(Path(os.environ.get("USERPROFILE", str(Path.home()))).parent)
+            res_anc = subprocess.run(
+                [
+                    "powershell",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(PROJECT_ROOT / "scripts" / "uninstall.ps1"),
+                    "-PluginDir",
+                    ancestor,
+                    "-DataDir",
+                    str(self.tmp / "unused_data"),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertNotEqual(res_anc.returncode, 0)
+
+            res_rel = subprocess.run(
+                [
+                    "powershell",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(PROJECT_ROOT / "scripts" / "uninstall.ps1"),
+                    "-PluginDir",
+                    r"..\relative_target",
+                    "-DataDir",
+                    str(self.tmp / "unused_data2"),
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            self.assertNotEqual(res_rel.returncode, 0)
+
+            real_dir = self.tmp / "real_plugin_target"
+            real_dir.mkdir()
+            sentinel = real_dir / "sentinel.txt"
+            sentinel.write_text("safe", encoding="utf-8")
+            junc = self.tmp / "junc_plugin"
+            if self._create_dir_link(junc, real_dir):
+                res_junc = subprocess.run(
+                    [
+                        "powershell",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-File",
+                        str(PROJECT_ROOT / "scripts" / "uninstall.ps1"),
+                        "-PluginDir",
+                        str(junc),
+                        "-DataDir",
+                        str(self.tmp / "unused_data3"),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    check=False,
+                )
+                self.assertNotEqual(res_junc.returncode, 0)
+                self.assertTrue(sentinel.is_file())
+
+        uninstall_sh_bytes = (PROJECT_ROOT / "scripts" / "uninstall.sh").read_bytes()
+        self.assertNotIn(b"\r", uninstall_sh_bytes)
+        uninstall_sh = uninstall_sh_bytes.decode("utf-8")
+        self.assertIn("home_real=", uninstall_sh)
+        self.assertIn("is_same_or_ancestor", uninstall_sh)
+        self.assertIn('[[ -L "$normalized" ]]', uninstall_sh)
+
+    def test_build_context_supports_native_global_skills_outside_roots(self) -> None:
+        other_root = self.tmp / "other_root"
+        _make_skill(other_root, "regular-sk")
+        _make_skill(self.global_dir, "native-only", name="Native Only")
+        self.store.update_roots(action="set_default", path=str(other_root))
+
+        state = self.store.get_state(GLOBAL_WORKSPACE_ID)
+        native_entries = [s for s in state["skills"] if s["dir_name"] == "native-only"]
+        self.assertEqual(len(native_entries), 1)
+        ctx = self.store.build_skill_context([native_entries[0]["id"]])
+        self.assertEqual(len(ctx["skills"]), 1)
+        self.assertIn("native-only", ctx["context_text"])
+        self.assertIn("Native Only", ctx["context_text"])
+
+    def test_layered_caching_symlink_invalidation_and_deep_clone(self) -> None:
+        root = self.tmp / "skills_cache"
+        _make_skill(root, "base-lib")
+        app_dir = root / "app-skill"
+        app_dir.mkdir(parents=True)
+        (app_dir / "SKILL.md").write_text(
+            "---\nname: app-skill\ndescription: v1\ndepends_on: [base-lib]\n---\n",
+            encoding="utf-8",
+        )
+        self.store.update_roots(action="set_default", path=str(root))
+
+        ws_a = self.tmp / "ws_a"
+        ws_b = self.tmp / "ws_b"
+        ws_a.mkdir()
+        ws_b.mkdir()
+        (self.projects_dir / "a.json").write_text(
+            json.dumps({
+                "id": "a",
+                "name": "Proj A",
+                "projectResources": {"resources": [{"folderUri": ws_a.resolve().as_uri()}]},
+            }),
+            encoding="utf-8",
+        )
+        (self.projects_dir / "b.json").write_text(
+            json.dumps({
+                "id": "b",
+                "name": "Proj B",
+                "projectResources": {"resources": [{"folderUri": ws_b.resolve().as_uri()}]},
+            }),
+            encoding="utf-8",
+        )
+
+        # discover_projects must NOT eagerly scan every project's skills dir (F-05)
+        first_projects = self.store.discover_projects()
+        self.assertEqual(len(first_projects), 2)
+        self.assertTrue(all(p["enabled_count"] is None for p in first_projects))
+        self.assertIsNotNone(self.store._projects_meta_cache)
+        self.assertEqual(len(self.store._dir_map_cache), 0)
+
+        # get_state computes enabled_count only for the active workspace and global target
+        st_a = self.store.get_state(str(ws_a))
+        self.assertEqual(len(self.store._dir_map_cache), 2)
+        by_name = {p["name"]: p for p in st_a["projects"]}
+        self.assertEqual(by_name["Proj A"]["enabled_count"], 0)
+        self.assertIsNone(by_name["Proj B"]["enabled_count"])
+        self.assertEqual(st_a["global_target"]["enabled_count"], 0)
+
+        # Cached scan_skills must return deep-cloned dependency lists so mutation cannot pollute cache
+        scan1 = self.store.scan_skills()
+        scan2 = self.store.scan_skills()
+        self.assertTrue(scan2["cached"])
+        app_sk = [s for s in scan2["skills"] if s["dir_name"] == "app-skill"][0]
+        app_sk["dependencies"].append({"id": "mutated", "name": "mutated"})
+        app_sk["direct_dependencies"].append("mutated")
+        scan3 = self.store.scan_skills()
+        app_sk3 = [s for s in scan3["skills"] if s["dir_name"] == "app-skill"][0]
+        self.assertEqual(len(app_sk3["dependencies"]), 1)
+        self.assertEqual(app_sk3["direct_dependencies"], [s["id"] for s in scan3["skills"] if s["dir_name"] == "base-lib"])
+
+        # Editing a symlinked SKILL.md target must invalidate scan cache
+        sym_skill = root / "sym-skill"
+        sym_skill.mkdir()
+        target_md = self.tmp / "external_skill_target.md"
+        target_md.write_text("---\nname: sym-skill\ndescription: before-target-edit\n---\n", encoding="utf-8")
+        try:
+            os.symlink(str(target_md), str(sym_skill / "SKILL.md"))
+        except OSError:
+            pass
+        else:
+            s_before = self.store.scan_skills(force_refresh=True)
+            desc_before = [s for s in s_before["skills"] if s["dir_name"] == "sym-skill"][0]["description"]
+            self.assertEqual(desc_before, "before-target-edit")
+            time.sleep(0.03)
+            target_md.write_text("---\nname: sym-skill\ndescription: after-target-edit\n---\n", encoding="utf-8")
+            s_after = self.store.scan_skills(force_refresh=False)
+            desc_after = [s for s in s_after["skills"] if s["dir_name"] == "sym-skill"][0]["description"]
+            self.assertEqual(desc_after, "after-target-edit")
+
+        # force_refresh clears layered caches
+        self.store.get_state(str(ws_a), force_refresh=True)
+        self.assertIsNotNone(self.store._projects_meta_cache)
+
+    def test_proxy_handles_oversized_multiline_name_and_comment_breakout(self) -> None:
+        from skill_store import MAX_NAME_LEN, _parse_managed_proxy, _parse_managed_proxy_text, _render_proxy_skill_md
+
+        root = self.tmp / "skills--pack"
+        long_name = "Header\n# Injected `cmd` " + ("X" * 5000)
+        sk_dir = root / "odd--skill"
+        sk_dir.mkdir(parents=True)
+        (sk_dir / "SKILL.md").write_text(
+            f"---\nname: |\n  First\n  {'Z' * 4500}\ndescription: safe desc\n---\n",
+            encoding="utf-8",
+        )
+        ws = self.tmp / "ws_odd"
+        ws.mkdir()
+        self.store.update_roots(action="set_default", path=str(root))
+        state = self.store.set_project_skill(str(ws), str(root), "odd--skill", True, auto_link=False)
+        self.assertEqual(state["workspace"]["enabled_count"], 1)
+        proxy_md = ws / ".agents" / "skills" / "odd--skill" / "SKILL.md"
+        proxy_text = proxy_md.read_text(encoding="utf-8")
+        self.assertLessEqual(len(proxy_text.splitlines()[1]), MAX_NAME_LEN + 20)
+        self.assertNotIn("--", proxy_text.splitlines()[4].split(";", 1)[1].rsplit("-->", 1)[0])
+        self.assertIsNotNone(_parse_managed_proxy(proxy_md))
+
+        rendered = _render_proxy_skill_md(long_name, "d", Path("/tmp/foo} -->"), "bar")
+        self.assertNotIn("\n# Injected", rendered)
+        self.assertNotIn("`cmd`", rendered)
+        self.assertIsNotNone(_parse_managed_proxy_text(rendered))
+
+    def test_multi_worktree_preserves_shared_git_exclude(self) -> None:
+        root = self.tmp / "wt_skills"
+        _make_skill(root, "wt-sk")
+        self.store.update_roots(action="set_default", path=str(root))
+
+        # Main repo with active linked worktrees directory keeps shared exclude when clearing
+        main_repo = self.tmp / "main_repo"
+        (main_repo / ".git" / "info").mkdir(parents=True)
+        (main_repo / ".git" / "worktrees" / "wt-1").mkdir(parents=True)
+        self.store.set_project_skill(str(main_repo), str(root), "wt-sk", True, auto_link=False)
+        excl_file = main_repo / ".git" / "info" / "exclude"
+        self.assertIn("/.agents/skills/", excl_file.read_text(encoding="utf-8"))
+        self.store.clear_project_skills(str(main_repo))
+        self.assertFalse((main_repo / ".agents" / "skills" / "wt-sk").exists())
+        self.assertIn("/.agents/skills/", excl_file.read_text(encoding="utf-8"))
+
+        # Single-worktree repo still removes its exclude block on clear
+        solo_repo = self.tmp / "solo_repo"
+        (solo_repo / ".git" / "info").mkdir(parents=True)
+        self.store.set_project_skill(str(solo_repo), str(root), "wt-sk", True, auto_link=False)
+        self.assertIn("/.agents/skills/", (solo_repo / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+        self.store.clear_project_skills(str(solo_repo))
+        self.assertNotIn("/.agents/skills/", (solo_repo / ".git" / "info" / "exclude").read_text(encoding="utf-8"))
+
+    def test_frontmatter_bom_zero_indent_deps_and_inline_comments(self) -> None:
+        from skill_store import parse_skill_metadata
+
+        sk_dir = self.tmp / "bom-skill"
+        sk_dir.mkdir()
+        content = (
+            "\ufeff---\n"
+            "name: BOM Skill\n"
+            "description: Handles BOM and YAML lists\n"
+            "depends_on:\n"
+            "- dep-a # first dep\n"
+            "- dep-b\n"
+            "requires: dep-c # trailing comment\n"
+            "---\n"
+            "# Body\n"
+        )
+        (sk_dir / "SKILL.md").write_bytes(content.encode("utf-8"))
+        meta = parse_skill_metadata(sk_dir)
+        self.assertEqual(meta["name"], "BOM Skill")
+        self.assertEqual(meta["description"], "Handles BOM and YAML lists")
+        self.assertEqual(meta["declared_deps"], ["dep-a", "dep-b", "dep-c"])
+
+    def test_server_batch_last_write_wins_and_rollback(self) -> None:
+        from skill_store import _read_json_dict
+
+        root = self.tmp / "srv_skills"
+        _make_skill(root, "dep-x")
+        app = root / "app-y"
+        app.mkdir()
+        (app / "SKILL.md").write_text("---\nname: app-y\ndepends_on: [dep-x]\n---\n", encoding="utf-8")
+        self.store.update_roots(action="set_default", path=str(root))
+        ws = self.tmp / "ws_srv"
+        ws.mkdir()
+
+        server = SkillManagerServer(self.store)
+        # auto_link=None + include_shared=False must disable auto-linking
+        resp = server.handle_message({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "sm_toggle_skill",
+                "arguments": {
+                    "workspace_path": str(ws),
+                    "parent_dir": str(root),
+                    "dir_name": "app-y",
+                    "enabled": True,
+                    "auto_link": None,
+                    "include_shared": False,
+                },
+            },
+        })
+        self.assertIsNotNone(resp)
+        self.assertFalse(resp["result"]["isError"])
+        self.assertTrue((ws / ".agents" / "skills" / "app-y" / "SKILL.md").is_file())
+        self.assertFalse((ws / ".agents" / "skills" / "dep-x").exists())
+
+        # Batch last-write-wins: [enable dep-x, disable dep-x] -> dep-x stays disabled
+        self.store.batch_set_project_skills(
+            str(ws),
+            [
+                {"parent_dir": str(root), "dir_name": "dep-x", "enabled": True},
+                {"parent_dir": str(root), "dir_name": "dep-x", "enabled": False},
+            ],
+            auto_link=False,
+        )
+        self.assertFalse((ws / ".agents" / "skills" / "dep-x").exists())
+
+        # Explicitly enabling both parent and dep with auto_link=True must not report dep in auto_linked
+        res_explicit_both = self.store.batch_set_project_skills(
+            str(ws),
+            [
+                {"parent_dir": str(root), "dir_name": "app-y", "enabled": True},
+                {"parent_dir": str(root), "dir_name": "dep-x", "enabled": True},
+            ],
+            auto_link=True,
+        )
+        self.assertEqual(res_explicit_both["auto_linked"], [])
+        self.assertTrue((ws / ".agents" / "skills" / "dep-x" / "SKILL.md").is_file())
+        self.store.set_project_skill(str(ws), str(root), "dep-x", False, auto_link=False)
+
+        # Rollback restores overwritten proxy bytes if a mid-batch write fails
+        import skill_store as ss_mod
+        orig_atomic = ss_mod._atomic_write_text
+        def fail_on_dep_x(target: Path, text: str) -> None:
+            if target.parent.name == "dep-x":
+                raise OSError("simulated disk error")
+            return orig_atomic(target, text)
+
+        proxy_app = ws / ".agents" / "skills" / "app-y" / "SKILL.md"
+        original_bytes = proxy_app.read_bytes()
+        with unittest.mock.patch("skill_store._atomic_write_text", side_effect=fail_on_dep_x):
+            with self.assertRaises(OSError):
+                self.store.batch_set_project_skills(
+                    str(ws),
+                    [
+                        {"parent_dir": str(root), "dir_name": "app-y", "enabled": True},
+                        {"parent_dir": str(root), "dir_name": "dep-x", "enabled": True},
+                    ],
+                    auto_link=False,
+                )
+        self.assertEqual(proxy_app.read_bytes(), original_bytes)
+        self.assertFalse((ws / ".agents" / "skills" / "dep-x").exists())
+
+        # Oversized JSON files return {} safely
+        big_json = self.tmp / "too_big.json"
+        big_json.write_bytes(b"{" + (b" " * (2 * 1024 * 1024 + 32)) + b"}")
+        self.assertEqual(_read_json_dict(big_json), {})
+
+        # run_stdio returns -32600 for non-dict JSON
+        import io
+        fake_in = io.StringIO("[1, 2, 3]\n")
+        fake_out = io.StringIO()
+        import server as srv_mod
+        with unittest.mock.patch.object(sys, "stdin", fake_in), \
+             unittest.mock.patch.object(sys, "stdout", fake_out):
+            srv_mod.run_stdio(data_dir=str(self.tmp / "stdio_data"), global_skills_dir=str(self.global_dir))
+        out_line = fake_out.getvalue().strip().splitlines()[0]
+        self.assertEqual(json.loads(out_line)["error"]["code"], -32600)
+
+    def test_ui_hardening_invariants_and_package_script(self) -> None:
+        html = UI_HTML_PATH.read_text(encoding="utf-8")
+        self.assertIn("event.source !== window.parent", html)
+        self.assertIn("Array.isArray(sc.roots)", html)
+        self.assertIn("syncPickButtons", html)
+        self.assertIn("state.pendingToggles.delete(sk.id);\n      if (!applyState", html)
+        self.assertIn("auto_link: false", html)
+        self.assertIn("} else {\n        renderAll();\n      }", html)
+        self.assertIn('typeof proj.enabled_count === "number"', html)
+        self.assertNotIn("innerHTML", html)
+
+        out_dir = self.tmp / "dist_out"
+        pkg_res = subprocess.run(
+            [sys.executable, str(PROJECT_ROOT / "scripts" / "package.py"), "--out-dir", str(out_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(pkg_res.returncode, 0, pkg_res.stderr)
+        zips = list(out_dir.glob("*.zip"))
+        self.assertEqual(len(zips), 1)
+        import zipfile
+        with zipfile.ZipFile(zips[0], "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn("agy-skill-manager/server/skill_store.py", names)
+            self.assertIn("agy-skill-manager/ui/app.html", names)
+            sh_info = zf.getinfo("agy-skill-manager/scripts/install.sh")
+            self.assertEqual((sh_info.external_attr >> 16) & 0o777, 0o755)
+
+    def test_write_json_line_handles_surrogates_and_oserror(self) -> None:
+        import io
+        import server as srv_mod
+
+        strict_buf = io.BytesIO()
+        strict_stdout = io.TextIOWrapper(strict_buf, encoding="utf-8", errors="strict", newline="\n")
+        payload = {"jsonrpc": "2.0", "id": 1, "result": {"path": "/tmp/bad-\udcff", "label": "技能名称"}}
+        with unittest.mock.patch.object(sys, "stdout", strict_stdout):
+            self.assertTrue(srv_mod._write_json_line(payload))
+        strict_stdout.flush()
+        raw_ascii = strict_buf.getvalue().decode("ascii")
+        self.assertNotIn("技能名称", raw_ascii)
+        decoded = json.loads(raw_ascii)
+        self.assertEqual(decoded["result"]["label"], "技能名称")
+        self.assertEqual(decoded["result"]["path"], "/tmp/bad-\udcff")
+
+        class _FailingStdout:
+            def write(self, _s: str) -> int:
+                raise OSError(22, "Invalid argument")
+
+            def flush(self) -> None:
+                pass
+
+        with unittest.mock.patch.object(sys, "stdout", _FailingStdout()):
+            self.assertFalse(srv_mod._write_json_line({"ok": True}))
+
+    def test_disable_and_clear_only_remove_skill_md_preserving_sibling_files(self) -> None:
+        root = self.tmp / "skills_f02"
+        _make_skill(root, "keep-extra")
+        _make_skill(root, "clean-empty")
+        self.store.update_roots(action="set_default", path=str(root))
+
+        ws = self.tmp / "ws_f02"
+        ws.mkdir()
+        self.store.batch_set_project_skills(
+            str(ws),
+            [
+                {"parent_dir": str(root), "dir_name": "keep-extra", "enabled": True},
+                {"parent_dir": str(root), "dir_name": "clean-empty", "enabled": True},
+            ],
+            auto_link=False,
+        )
+
+        keep_dir = ws / ".agents" / "skills" / "keep-extra"
+        note_file = keep_dir / "notes.txt"
+        nested_dir = keep_dir / "extra_sub"
+        nested_dir.mkdir()
+        nested_file = nested_dir / "data.txt"
+        note_file.write_text("user notes", encoding="utf-8")
+        nested_file.write_text("nested data", encoding="utf-8")
+
+        # Disable keep-extra: SKILL.md removed, sibling files & dir preserved
+        off_state = self.store.set_project_skill(str(ws), str(root), "keep-extra", False, auto_link=False)
+        self.assertFalse((keep_dir / "SKILL.md").exists())
+        self.assertTrue(note_file.is_file())
+        self.assertEqual(note_file.read_text(encoding="utf-8"), "user notes")
+        self.assertTrue(nested_file.is_file())
+        self.assertEqual(off_state["workspace"]["enabled_count"], 1)
+
+        # Clear remaining clean-empty: empty dir & .agents/skills/clean-empty removed
+        self.store.set_project_skill(str(ws), str(root), "clean-empty", False, auto_link=False)
+        self.assertFalse((ws / ".agents" / "skills" / "clean-empty").exists())
+
+        # Re-enable keep-extra after restoring clean-empty check is refused because dir has user files
+        with self.assertRaises(ValueError):
+            self.store.set_project_skill(str(ws), str(root), "keep-extra", True, auto_link=False)
+
+        # Verify clear_project_skills also preserves sibling files inside another enabled proxy dir
+        _make_skill(root, "clear-keep")
+        self.store.scan_skills(force_refresh=True)
+        self.store.set_project_skill(str(ws), str(root), "clear-keep", True, auto_link=False)
+        clear_dir = ws / ".agents" / "skills" / "clear-keep"
+        user_asset = clear_dir / "custom.txt"
+        user_asset.write_text("keep me", encoding="utf-8")
+        cleared = self.store.clear_project_skills(str(ws))
+        self.assertEqual(cleared["workspace"]["enabled_count"], 0)
+        self.assertFalse((clear_dir / "SKILL.md").exists())
+        self.assertTrue(user_asset.is_file())
+        self.assertEqual(user_asset.read_text(encoding="utf-8"), "keep me")
+
+    def test_scan_skills_skips_symlink_and_junction_directories(self) -> None:
+        root = self.tmp / "skills_sym"
+        _make_skill(root, "real-skill")
+        ext_target = self.tmp / "external_skill_dir"
+        _make_skill(ext_target, "linked-skill")
+        self.store.update_roots(action="set_default", path=str(root))
+
+        linked_child = root / "linked-skill"
+        if not self._create_dir_link(linked_child, ext_target / "linked-skill"):
+            self.skipTest("Directory symlink/junction creation not permitted in environment")
+
+        scan = self.store.scan_skills(force_refresh=True)
+        dir_names = {sk["dir_name"] for sk in scan["skills"]}
+        self.assertIn("real-skill", dir_names)
+        self.assertNotIn("linked-skill", dir_names)
 
 
 if __name__ == "__main__":

@@ -5,14 +5,31 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+function Test-IsSameOrAncestor {
+    param([string]$Candidate, [string]$Protected)
+    if (-not $Candidate -or -not $Protected) {
+        return $false
+    }
+    $candLower = $Candidate.TrimEnd('\', '/').ToLowerInvariant()
+    $protLower = $Protected.TrimEnd('\', '/').ToLowerInvariant()
+    if ($candLower -eq $protLower) {
+        return $true
+    }
+    return $protLower.StartsWith($candLower + [System.IO.Path]::DirectorySeparatorChar)
+}
+
 function Resolve-SafeTargetDir {
     param([string]$RawPath)
     if ([string]::IsNullOrWhiteSpace($RawPath)) {
         throw "Refusing to remove empty path."
     }
     $trimmed = $RawPath.Trim()
-    if ($trimmed -eq "." -or $trimmed -eq "..") {
+    if (-not [System.IO.Path]::IsPathRooted($trimmed)) {
         throw "Refusing to remove relative path: '$RawPath'"
+    }
+    $segments = $trimmed -split '[\\/]'
+    if ($segments -contains "." -or $segments -contains "..") {
+        throw "Refusing to remove path containing traversal segments: '$RawPath'"
     }
     $full = [System.IO.Path]::GetFullPath($trimmed).TrimEnd('\', '/')
     $root = [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/')
@@ -21,15 +38,28 @@ function Resolve-SafeTargetDir {
     }
     if ($env:USERPROFILE) {
         $homeFull = [System.IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\', '/')
-        if ($full -ieq $homeFull) {
-            throw "Refusing to remove user profile directory: '$RawPath'"
+        if (Test-IsSameOrAncestor -Candidate $full -Protected $homeFull) {
+            throw "Refusing to remove user profile directory or its ancestor: '$RawPath'"
         }
     }
     $cwdFull = [System.IO.Path]::GetFullPath((Get-Location).ProviderPath).TrimEnd('\', '/')
-    if ($full -ieq $cwdFull) {
-        throw "Refusing to remove current working directory: '$RawPath'"
+    if (Test-IsSameOrAncestor -Candidate $full -Protected $cwdFull) {
+        throw "Refusing to remove current working directory or its ancestor: '$RawPath'"
     }
     return $full
+}
+
+function Remove-SafeDirectory {
+    param([string]$PathToRemove)
+    if (-not (Test-Path -LiteralPath $PathToRemove)) {
+        return $false
+    }
+    $item = Get-Item -LiteralPath $PathToRemove -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "Refusing to remove symbolic link or junction: '$PathToRemove'"
+    }
+    Remove-Item -LiteralPath $PathToRemove -Recurse -Force
+    return $true
 }
 
 $SafePluginDir = Resolve-SafeTargetDir -RawPath $PluginDir
@@ -37,13 +67,11 @@ $SafeDataDir = Resolve-SafeTargetDir -RawPath $DataDir
 
 $Removed = @()
 
-if (Test-Path -LiteralPath $SafePluginDir) {
-    Remove-Item -LiteralPath $SafePluginDir -Recurse -Force
+if (Remove-SafeDirectory -PathToRemove $SafePluginDir) {
     $Removed += $SafePluginDir
 }
 
-if (Test-Path -LiteralPath $SafeDataDir) {
-    Remove-Item -LiteralPath $SafeDataDir -Recurse -Force
+if (Remove-SafeDirectory -PathToRemove $SafeDataDir) {
     $Removed += $SafeDataDir
 }
 

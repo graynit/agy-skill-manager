@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -47,12 +49,13 @@ def collect_release_files(project_root: Path) -> list[tuple[Path, str]]:
         folder = project_root / sub_dir
         if not folder.is_dir():
             continue
-        for src in sorted(folder.glob(pattern), key=lambda p: p.name.lower()):
+        for src in sorted(folder.rglob(pattern), key=lambda p: p.as_posix().lower()):
             if not src.is_file():
                 continue
             if src.name.endswith(".pyc") or "__pycache__" in src.parts:
                 continue
-            arc = f"{ARCHIVE_ROOT}/{sub_dir}/{src.name}"
+            rel_sub = src.relative_to(folder).as_posix()
+            arc = f"{ARCHIVE_ROOT}/{sub_dir}/{rel_sub}"
             if arc not in seen:
                 seen.add(arc)
                 entries.append((src, arc))
@@ -71,17 +74,27 @@ def build_package(output_dir: Path | None = None) -> Path:
     archive_path = dist_dir / f"agy-skill-manager-v{version}.zip"
 
     entries = collect_release_files(PROJECT_ROOT)
-    with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for src, arc_name in entries:
-            data = src.read_bytes()
-            if src.suffix == ".sh" and b"\r" in data:
-                raise ValueError(f"Refusing to package CRLF shell script: {src}")
-            info = zipfile.ZipInfo(arc_name)
-            info.compress_type = zipfile.ZIP_DEFLATED
-            # Preserve POSIX executable bit (0755) for shell scripts and 0644 for normal files
-            mode = 0o100755 if src.suffix == ".sh" else 0o100644
-            info.external_attr = mode << 16
-            zf.writestr(info, data)
+    tmp_archive = dist_dir / f".{archive_path.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        with zipfile.ZipFile(tmp_archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+            for src, arc_name in entries:
+                data = src.read_bytes()
+                if src.suffix == ".sh" and b"\r" in data:
+                    raise ValueError(f"Refusing to package CRLF shell script: {src}")
+                info = zipfile.ZipInfo(arc_name)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                # Preserve POSIX executable bit (0755) for shell scripts and 0644 for normal files
+                mode = 0o100755 if src.suffix == ".sh" else 0o100644
+                info.external_attr = mode << 16
+                zf.writestr(info, data)
+        os.replace(tmp_archive, archive_path)
+    except Exception:
+        if tmp_archive.exists():
+            try:
+                tmp_archive.unlink()
+            except OSError:
+                pass
+        raise
 
     digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
     size_kb = archive_path.stat().st_size / 1024

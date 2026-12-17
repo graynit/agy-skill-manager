@@ -77,6 +77,18 @@ fi
 
 echo "Installing agy-skill-manager from '${PROJECT_ROOT}' to '${TARGET_DIR}'..."
 
+TARGET_NORM="${TARGET_DIR%/}"
+if [[ -d "$TARGET_DIR" ]]; then
+  TARGET_REAL="$(cd "$TARGET_DIR" && pwd -P)"
+  if [[ "$TARGET_REAL" == "$PROJECT_ROOT" ]]; then
+    echo "Error: Refusing to install into the source repository itself: '${TARGET_REAL}'" >&2
+    exit 1
+  fi
+elif [[ "$TARGET_NORM" == "$PROJECT_ROOT" ]]; then
+  echo "Error: Refusing to install into the source repository itself: '${TARGET_NORM}'" >&2
+  exit 1
+fi
+
 mkdir -p "${TARGET_DIR}" "${TARGET_DIR}/assets" "${TARGET_DIR}/ui" "${TARGET_DIR}/server"
 cp -f "${PROJECT_ROOT}/plugin.json" "${TARGET_DIR}/plugin.json"
 
@@ -91,12 +103,19 @@ while IFS= read -r -d '' file; do
 done < <(find "${PROJECT_ROOT}/server" -maxdepth 1 -type f -name '*.py' -print0)
 
 "$RESOLVED_PY" -c '
-import json, pathlib, sys
+import json, os, pathlib, sys, uuid
 src, dst, cmd = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
 cfg = json.loads(src.read_text(encoding="utf-8"))
 cfg.setdefault("mcpServers", {}).setdefault("skill-manager", {})["command"] = cmd
-with dst.open("w", encoding="utf-8", newline="\n") as f:
-    f.write(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+tmp = dst.parent / f".{dst.name}.{uuid.uuid4().hex}.tmp"
+try:
+    with tmp.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+    os.replace(tmp, dst)
+except Exception:
+    if tmp.exists():
+        tmp.unlink()
+    raise
 ' "${PROJECT_ROOT}/mcp_config.json" "${TARGET_DIR}/mcp_config.json" "${RESOLVED_PY}"
 
 echo "Installed successfully at: ${TARGET_DIR} (Python command: ${RESOLVED_PY})"
