@@ -5,17 +5,25 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-function Test-PythonCandidate {
-    param([string]$Cmd)
-    $cmdInfo = Get-Command $Cmd -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $cmdInfo) { return $false }
+function Resolve-PythonExe {
+    param([string]$Command)
+    $cmdInfo = Get-Command $Command -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmdInfo) {
+        return ""
+    }
     $prevPref = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & $Cmd -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" *> $null
-        return ($LASTEXITCODE -eq 0)
+        $lines = @(& $cmdInfo.Source -c "import sys; print(sys.executable); raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $lines.Count -gt 0 -and $lines[0]) {
+            $trimmed = ([string]$lines[0]).Trim()
+            if ($trimmed) {
+                return $trimmed
+            }
+        }
+        return ""
     } catch {
-        return $false
+        return ""
     } finally {
         $ErrorActionPreference = $prevPref
     }
@@ -24,14 +32,16 @@ function Test-PythonCandidate {
 function Resolve-Python3Command {
     param([string]$Override = "")
     if ($Override) {
-        if (-not (Test-PythonCandidate $Override)) {
+        $exe = Resolve-PythonExe $Override
+        if (-not $exe) {
             throw "Specified Python command '$Override' is unavailable or older than Python 3.9."
         }
-        return @{ Invoker = $Override; ConfigCommand = $Override }
+        return @{ Invoker = $exe; ConfigCommand = $exe }
     }
     foreach ($cand in @("python", "python3")) {
-        if (Test-PythonCandidate $cand) {
-            return @{ Invoker = $cand; ConfigCommand = $cand }
+        $exe = Resolve-PythonExe $cand
+        if ($exe) {
+            return @{ Invoker = $exe; ConfigCommand = $exe }
         }
     }
     $pyCmd = Get-Command "py" -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -39,9 +49,9 @@ function Resolve-Python3Command {
         $prevPref = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
         try {
-            $pyExe = (& py -3 -c "import sys; print(sys.executable); raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" 2>$null | Select-Object -First 1)
-            if ($LASTEXITCODE -eq 0 -and $pyExe) {
-                $pyExe = $pyExe.Trim()
+            $pyLines = @(& py -3 -c "import sys; print(sys.executable); raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $pyLines.Count -gt 0 -and $pyLines[0]) {
+                $pyExe = ([string]$pyLines[0]).Trim()
                 if ($pyExe) {
                     return @{ Invoker = $pyExe; ConfigCommand = $pyExe }
                 }
@@ -59,6 +69,12 @@ $PyInfo = Resolve-Python3Command -Override $PythonCommand
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Split-Path -Parent $ScriptDir
 
+$ResolvedProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\', '/')
+$ResolvedTargetDir = [System.IO.Path]::GetFullPath($TargetDir).TrimEnd('\', '/')
+if ($ResolvedTargetDir -ieq $ResolvedProjectRoot) {
+    throw "Refusing to install into the source repository itself: '$ResolvedTargetDir'"
+}
+
 Write-Host "Installing agy-skill-manager from '$ProjectRoot' to '$TargetDir'..."
 
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
@@ -68,8 +84,22 @@ Copy-Item -Force (Join-Path $ProjectRoot "plugin.json") (Join-Path $TargetDir "p
 
 $SrcMcp = Join-Path $ProjectRoot "mcp_config.json"
 $DstMcp = Join-Path $TargetDir "mcp_config.json"
-$PyWriteScript = "import json, pathlib, sys; src, dst, cmd = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]; cfg = json.loads(src.read_text(encoding='utf-8')); cfg.setdefault('mcpServers', {}).setdefault('skill-manager', {})['command'] = cmd; f = open(dst, 'w', encoding='utf-8', newline='\n'); f.write(json.dumps(cfg, ensure_ascii=False, indent=2) + '\n'); f.close()"
-& $PyInfo.Invoker -c $PyWriteScript $SrcMcp $DstMcp $PyInfo.ConfigCommand
+$PyWriteScript = @'
+import json, os, pathlib, sys, uuid
+src, dst, cmd = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
+cfg = json.loads(src.read_text(encoding="utf-8"))
+cfg.setdefault("mcpServers", {}).setdefault("skill-manager", {})["command"] = cmd
+tmp = dst.parent / f".{dst.name}.{uuid.uuid4().hex}.tmp"
+try:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+    os.replace(tmp, dst)
+except Exception:
+    if tmp.exists():
+        tmp.unlink()
+    raise
+'@
+$PyWriteScript | & $PyInfo.Invoker - $SrcMcp $DstMcp $PyInfo.ConfigCommand
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to write '$DstMcp' using '$($PyInfo.Invoker)'."
 }

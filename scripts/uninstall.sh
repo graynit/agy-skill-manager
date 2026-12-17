@@ -34,6 +34,12 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+is_same_or_ancestor() {
+  local cand="$1"
+  local prot="$2"
+  [[ -n "$cand" && -n "$prot" && ( "$cand" == "$prot" || "$prot" == "$cand"/* ) ]]
+}
+
 safe_remove_dir() {
   local target="$1"
   if [[ -z "${target// /}" ]]; then
@@ -44,22 +50,39 @@ safe_remove_dir() {
   while [[ "$normalized" == */ && "$normalized" != "/" ]]; do
     normalized="${normalized%/}"
   done
+  if [[ -z "$normalized" || "$normalized" == "/" || "$normalized" != /* || "/$normalized/" == *"/../"* || "/$normalized/" == *"/./"* ]]; then
+    echo "Refusing to remove unsafe or relative path: '$target'" >&2
+    exit 1
+  fi
+  if [[ -L "$normalized" ]]; then
+    echo "Refusing to remove symbolic link: '$target'" >&2
+    exit 1
+  fi
+
   local home_norm="${HOME%/}"
+  local home_real
+  home_real="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$home_norm")"
+  home_real="${home_real%/}"
   local cwd_norm
   cwd_norm="$(pwd -P)"
-  if [[ -z "$normalized" || "$normalized" == "/" || "$normalized" == "." || "$normalized" == ".." || "$normalized" == "$home_norm" || "$normalized" == "$cwd_norm" ]]; then
-    echo "Refusing to remove unsafe path: '$target'" >&2
+  cwd_norm="${cwd_norm%/}"
+
+  if is_same_or_ancestor "$normalized" "$home_norm" || is_same_or_ancestor "$normalized" "$home_real" || is_same_or_ancestor "$normalized" "$cwd_norm"; then
+    echo "Refusing to remove home/working directory or its ancestor: '$target'" >&2
     exit 1
   fi
   if [[ -d "$normalized" ]]; then
     local real_dir
     real_dir="$(cd "$normalized" 2>/dev/null && pwd -P || true)"
-    if [[ -n "$real_dir" && ( "$real_dir" == "/" || "$real_dir" == "$home_norm" || "$real_dir" == "$cwd_norm" ) ]]; then
-      echo "Refusing to remove unsafe resolved path: '$target' -> '$real_dir'" >&2
-      exit 1
+    real_dir="${real_dir%/}"
+    if [[ -n "$real_dir" ]]; then
+      if [[ "$real_dir" == "/" ]] || is_same_or_ancestor "$real_dir" "$home_norm" || is_same_or_ancestor "$real_dir" "$home_real" || is_same_or_ancestor "$real_dir" "$cwd_norm"; then
+        echo "Refusing to remove unsafe resolved path: '$target' -> '$real_dir'" >&2
+        exit 1
+      fi
     fi
   fi
-  if [[ -e "$normalized" || -L "$normalized" ]]; then
+  if [[ -e "$normalized" ]]; then
     rm -rf -- "$normalized"
     REMOVED+=("$normalized")
   fi

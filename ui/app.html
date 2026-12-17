@@ -612,11 +612,14 @@
     searchQuery: "",
     projectSearchQuery: "",
     selectedIds: new Set(),
+    pendingToggles: new Set(),
     hostCapabilities: {},
     nextRpcId: 1,
     pendingRpc: new Map(),
     inFlightToolCalls: 0,
     requestSeq: 0,
+    droppedSuccessWhileInFlight: false,
+    searchTimer: null,
     rootsOpen: false,
     projectModalOpen: false,
   };
@@ -630,13 +633,19 @@
     return typeof p === "string" && (/^[a-zA-Z]:[\\/]/.test(p) || p.startsWith("\\\\"));
   }
 
+  function normalizePathForCompare(p) {
+    if (typeof p !== "string") return "";
+    let norm = p.replace(/\\/g, "/");
+    if (norm.length > 1 && !/^[a-zA-Z]:\/$/.test(norm)) {
+      norm = norm.replace(/\/+$/, "");
+    }
+    return isWindowsPath(p) ? norm.toLowerCase() : norm;
+  }
+
   function pathsEqual(a, b) {
     if (!a || !b) return false;
     if (a === b) return true;
-    if (isWindowsPath(a) && isWindowsPath(b)) {
-      return a.toLowerCase() === b.toLowerCase();
-    }
-    return false;
+    return normalizePathForCompare(a) === normalizePathForCompare(b);
   }
 
   const GLOBAL_WORKSPACE_ID = "__GLOBAL__";
@@ -739,6 +748,7 @@
   }
 
   window.addEventListener("message", function (event) {
+    if (window.parent && event.source !== window.parent) return;
     const msg = event.data;
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
 
@@ -768,9 +778,16 @@
 
     if (msg.method === "ui/notifications/tool-result") {
       const res = msg.params;
-      if (state.inFlightToolCalls === 0 && res && res.structuredContent && res.structuredContent.skills) {
+      const sc = res && res.structuredContent;
+      if (
+        state.inFlightToolCalls === 0 &&
+        sc &&
+        Array.isArray(sc.skills) &&
+        sc.workspace &&
+        Array.isArray(sc.roots)
+      ) {
         const seq = nextStateSeq();
-        applyState(res.structuredContent, seq);
+        applyState(sc, seq);
         setStatus("已就绪", "success");
       }
       return;
@@ -779,7 +796,19 @@
 
   function applyState(data, seq) {
     if (seq !== undefined && seq !== state.requestSeq) {
+      state.droppedSuccessWhileInFlight = true;
       return false;
+    }
+    state.droppedSuccessWhileInFlight = false;
+    if (data && Array.isArray(data.skills)) {
+      data.skills.forEach(function (sk) {
+        sk._searchText = (
+          (sk.name || "") + "\n" +
+          (sk.dir_name || "") + "\n" +
+          (sk.group || "") + "\n" +
+          (sk.description || "")
+        ).toLowerCase();
+      });
     }
     state.data = data;
     renderAll();
@@ -853,8 +882,8 @@
       const opt = document.createElement("option");
       opt.value = proj.path;
       const suffix = proj.exists
-        ? (proj.enabled_count > 0 ? (" · 已开 " + proj.enabled_count + " 个") : "")
-        : " (目录不存在)";
+        ? (typeof proj.enabled_count === "number" && proj.enabled_count > 0 ? (" · 已开 " + proj.enabled_count + " 个") : "")
+        : (proj.inaccessible ? " (无访问权限)" : " (目录不存在)");
       opt.textContent = proj.name + " — " + proj.path + suffix;
       if (!proj.exists) opt.disabled = true;
       if (curPath && pathsEqual(proj.path, curPath)) {
@@ -904,92 +933,79 @@
     }
 
     const frag = document.createDocumentFragment();
-    if (showGlobal) {
-      const gActive = currentPath === GLOBAL_WORKSPACE_ID;
-      const gItem = document.createElement("button");
-      gItem.type = "button";
-      gItem.className = "project-item" + (gActive ? " is-active" : "");
-
-      const gHead = document.createElement("div");
-      gHead.className = "project-item-head";
-
-      const gName = document.createElement("span");
-      gName.className = "project-item-name";
-      gName.textContent = "全局";
-
-      const gPills = document.createElement("span");
-      gPills.className = "header-actions";
-
-      const gSrcPill = document.createElement("span");
-      gSrcPill.className = "meta-pill global-pill";
-      gSrcPill.textContent = "全局作用域";
-      gPills.appendChild(gSrcPill);
-
-      const gStatusPill = document.createElement("span");
-      gStatusPill.className = "meta-pill";
-      gStatusPill.textContent = globalTarget.enabled_count > 0 ? ("已开 " + globalTarget.enabled_count + " 个") : "未开启";
-      gPills.appendChild(gStatusPill);
-
-      gHead.appendChild(gName);
-      gHead.appendChild(gPills);
-
-      const gPathEl = document.createElement("div");
-      gPathEl.className = "project-item-path";
-      gPathEl.textContent = globalTarget.display_path || "";
-      gPathEl.title = globalTarget.display_path || "";
-
-      gItem.appendChild(gHead);
-      gItem.appendChild(gPathEl);
-      gItem.addEventListener("click", function () {
-        closeProjectModal();
-        switchWorkspace(GLOBAL_WORKSPACE_ID);
-      });
-      frag.appendChild(gItem);
-    }
-    filtered.forEach(function (proj) {
-      const isActive = Boolean(currentPath && pathsEqual(proj.path, currentPath));
+    function createProjectModalItem(opts) {
       const item = document.createElement("button");
       item.type = "button";
-      item.className = "project-item" + (isActive ? " is-active" : "");
-      item.disabled = !proj.exists;
+      item.className = "project-item" + (opts.active ? " is-active" : "");
+      if (opts.disabled) {
+        item.disabled = true;
+      }
 
       const head = document.createElement("div");
       head.className = "project-item-head";
 
       const nameEl = document.createElement("span");
       nameEl.className = "project-item-name";
-      nameEl.textContent = proj.name;
+      nameEl.textContent = opts.title;
 
       const pills = document.createElement("span");
       pills.className = "header-actions";
 
       const srcPill = document.createElement("span");
-      srcPill.className = "meta-pill";
-      srcPill.textContent = proj.source === "antigravity" ? "Antigravity 项目" : "最近打开";
+      srcPill.className = opts.sourceClass || "meta-pill";
+      srcPill.textContent = opts.sourceLabel;
       pills.appendChild(srcPill);
 
-      const statusPill = document.createElement("span");
-      statusPill.className = "meta-pill";
-      statusPill.textContent = proj.exists ? ("已开 " + proj.enabled_count + " 个") : "目录不存在";
-      pills.appendChild(statusPill);
+      if (opts.statusLabel) {
+        const statusPill = document.createElement("span");
+        statusPill.className = "meta-pill";
+        statusPill.textContent = opts.statusLabel;
+        pills.appendChild(statusPill);
+      }
 
       head.appendChild(nameEl);
       head.appendChild(pills);
 
       const pathEl = document.createElement("div");
       pathEl.className = "project-item-path";
-      pathEl.textContent = proj.path;
-      pathEl.title = proj.path;
+      pathEl.textContent = opts.pathText || "";
+      pathEl.title = opts.pathText || "";
 
       item.appendChild(head);
       item.appendChild(pathEl);
-
       item.addEventListener("click", function () {
         closeProjectModal();
-        switchWorkspace(proj.path);
+        switchWorkspace(opts.targetPath);
       });
+      return item;
+    }
 
-      frag.appendChild(item);
+    if (showGlobal) {
+      frag.appendChild(createProjectModalItem({
+        active: currentPath === GLOBAL_WORKSPACE_ID,
+        disabled: false,
+        title: "全局",
+        sourceClass: "meta-pill global-pill",
+        sourceLabel: "全局作用域",
+        statusLabel: globalTarget.enabled_count > 0 ? ("已开 " + globalTarget.enabled_count + " 个") : "未开启",
+        pathText: globalTarget.display_path || "",
+        targetPath: GLOBAL_WORKSPACE_ID,
+      }));
+    }
+    filtered.forEach(function (proj) {
+      const isActive = Boolean(currentPath && pathsEqual(proj.path, currentPath));
+      frag.appendChild(createProjectModalItem({
+        active: isActive,
+        disabled: !proj.exists,
+        title: proj.name,
+        sourceClass: "meta-pill",
+        sourceLabel: proj.source === "antigravity" ? "Antigravity 项目" : "最近打开",
+        statusLabel: proj.exists
+          ? (typeof proj.enabled_count === "number" ? ("已开 " + proj.enabled_count + " 个") : "")
+          : (proj.inaccessible ? "无访问权限" : "目录不存在"),
+        pathText: proj.path,
+        targetPath: proj.path,
+      }));
     });
 
     el.projectModalList.appendChild(frag);
@@ -1011,7 +1027,9 @@
   }
 
   function renderRoots(data) {
-    el.defaultRootInput.value = data.default_root || "";
+    if (document.activeElement !== el.defaultRootInput) {
+      el.defaultRootInput.value = data.default_root || "";
+    }
     el.rootsList.textContent = "";
 
     (data.roots || []).forEach(function (r) {
@@ -1074,11 +1092,14 @@
     tabs.forEach(function (tab) {
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.dataset.tabKey = tab.key;
       btn.className = "tab-chip" + (state.activeGroup === tab.key ? " active-tab" : "");
       btn.textContent = tab.label;
       btn.addEventListener("click", function () {
         state.activeGroup = tab.key;
-        renderGroupTabs(skills);
+        Array.prototype.forEach.call(el.groupTabs.children, function (chip) {
+          chip.classList.toggle("active-tab", chip.dataset.tabKey === state.activeGroup);
+        });
         renderSkillList();
       });
       el.groupTabs.appendChild(btn);
@@ -1092,12 +1113,16 @@
       if (state.activeGroup === "ENABLED" && !sk.enabled) return false;
       if (state.activeGroup.startsWith("GRP:") && sk.group !== state.activeGroup.slice(4)) return false;
       if (!q) return true;
-      return (
-        sk.name.toLowerCase().includes(q) ||
-        sk.dir_name.toLowerCase().includes(q) ||
-        sk.group.toLowerCase().includes(q) ||
-        (sk.description || "").toLowerCase().includes(q)
-      );
+      return Boolean(sk._searchText && sk._searchText.includes(q));
+    });
+  }
+
+  function syncPickButtons() {
+    const btns = el.skillList.querySelectorAll("button[data-pick-id]");
+    Array.prototype.forEach.call(btns, function (btn) {
+      const picked = state.selectedIds.has(btn.dataset.pickId);
+      btn.className = picked ? "active-tab" : "";
+      btn.textContent = picked ? "已选" : "点选";
     });
   }
 
@@ -1176,6 +1201,7 @@
         const isPicked = state.selectedIds.has(sk.id);
         const pickBtn = document.createElement("button");
         pickBtn.type = "button";
+        pickBtn.dataset.pickId = sk.id;
         pickBtn.className = isPicked ? "active-tab" : "";
         pickBtn.textContent = isPicked ? "已选" : "点选";
         pickBtn.addEventListener("click", function () {
@@ -1196,7 +1222,7 @@
               }
             }
           }
-          renderSkillList();
+          syncPickButtons();
           renderTray();
         });
         controls.appendChild(pickBtn);
@@ -1217,8 +1243,9 @@
 
       const checkbox = document.createElement("input");
       checkbox.type = "checkbox";
+      checkbox.dataset.skillId = sk.id;
       checkbox.checked = Boolean(sk.enabled);
-      checkbox.disabled = !hasValidWorkspace || isNativeGlobal;
+      checkbox.disabled = !hasValidWorkspace || isNativeGlobal || state.pendingToggles.has(sk.id);
       checkbox.addEventListener("change", function () {
         handleToggleSkill(sk, checkbox.checked, checkbox);
       });
@@ -1275,7 +1302,7 @@
       rm.textContent = "×";
       rm.addEventListener("click", function () {
         state.selectedIds.delete(sk.id);
-        renderSkillList();
+        syncPickButtons();
         renderTray();
       });
       pill.appendChild(rm);
@@ -1341,6 +1368,12 @@
       setStatus("请先选择有效项目", "error");
       return;
     }
+    if (state.pendingToggles.has(sk.id)) {
+      checkboxEl.checked = !nextEnabled;
+      return;
+    }
+    state.pendingToggles.add(sk.id);
+    checkboxEl.disabled = true;
     const seq = nextStateSeq();
     const prev = sk.enabled;
     sk.enabled = nextEnabled;
@@ -1353,6 +1386,7 @@
         enabled: nextEnabled,
         auto_link: el.autoLinkCheckbox.checked,
       });
+      state.pendingToggles.delete(sk.id);
       if (!applyState(res.structuredContent, seq)) return;
       const linked = res.structuredContent.auto_linked || [];
       if (nextEnabled && linked.length > 0) {
@@ -1361,11 +1395,34 @@
         setStatus((nextEnabled ? "已开启: " : "已关闭: ") + sk.name, "success");
       }
     } catch (err) {
+      state.pendingToggles.delete(sk.id);
       sk.enabled = prev;
       if (seq === state.requestSeq) {
-        renderSkillList();
-        setStatus("切换失败: " + err.message, "error");
+        if (state.droppedSuccessWhileInFlight) {
+          refreshState(false).finally(function () {
+            setStatus("切换失败: " + err.message, "error");
+          });
+        } else {
+          renderSkillList();
+          setStatus("切换失败: " + err.message, "error");
+        }
       }
+    } finally {
+      state.pendingToggles.delete(sk.id);
+      const latestData = state.data;
+      const validWs = Boolean(latestData && latestData.workspace && latestData.workspace.valid);
+      const targetDisabled = !validWs || Boolean(sk.native_global);
+      if (checkboxEl && checkboxEl.isConnected) {
+        checkboxEl.disabled = targetDisabled;
+      }
+      Array.prototype.forEach.call(
+        el.skillList.querySelectorAll("input[type='checkbox'][data-skill-id]"),
+        function (cb) {
+          if (cb.dataset.skillId === sk.id) {
+            cb.disabled = targetDisabled;
+          }
+        }
+      );
     }
   }
 
@@ -1419,7 +1476,7 @@
       setStatus("正在生成 Skill 调用上下文...", "");
       const res = await callServerTool("sm_build_context", {
         skill_ids: Array.from(state.selectedIds),
-        auto_link: el.autoLinkCheckbox.checked,
+        auto_link: false,
       });
       const text = res.structuredContent.context_text;
       if (mode === "context") {
@@ -1464,44 +1521,61 @@
     state.projectSearchQuery = el.projectSearchInput.value;
     renderProjectModalList();
   });
-  el.applyCustomProjectBtn.addEventListener("click", function () {
+  function applyCustomProject() {
     const val = el.customProjectInput.value.trim();
     if (!val) return;
     closeProjectModal();
     switchWorkspace(val);
-  });
+  }
+  el.applyCustomProjectBtn.addEventListener("click", applyCustomProject);
   el.customProjectInput.addEventListener("keydown", function (e) {
-    if (e.key === "Enter") {
-      const val = el.customProjectInput.value.trim();
-      if (!val) return;
-      closeProjectModal();
-      switchWorkspace(val);
-    }
+    if (e.key === "Enter") applyCustomProject();
   });
   el.clearProjectBtn.addEventListener("click", handleClearProject);
 
-  el.saveDefaultRootBtn.addEventListener("click", function () {
+  function saveDefaultRootFromInput() {
     handleUpdateRoots("set_default", el.defaultRootInput.value.trim());
-  });
-  el.resetDefaultBtn.addEventListener("click", function () {
-    handleUpdateRoots("reset_default");
-  });
-  el.addExtraRootBtn.addEventListener("click", function () {
+  }
+  function addExtraRootFromInput() {
     const val = el.extraRootInput.value.trim();
     if (!val) return;
     handleUpdateRoots("add_extra", val).then(function (ok) {
       if (ok) el.extraRootInput.value = "";
     });
+  }
+  el.saveDefaultRootBtn.addEventListener("click", saveDefaultRootFromInput);
+  el.defaultRootInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") saveDefaultRootFromInput();
+  });
+  el.resetDefaultBtn.addEventListener("click", function () {
+    handleUpdateRoots("reset_default");
+  });
+  el.addExtraRootBtn.addEventListener("click", addExtraRootFromInput);
+  el.extraRootInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") addExtraRootFromInput();
   });
 
   el.searchInput.addEventListener("input", function () {
-    state.searchQuery = el.searchInput.value;
-    renderSkillList();
+    const val = el.searchInput.value;
+    if (state.searchTimer) {
+      clearTimeout(state.searchTimer);
+      state.searchTimer = null;
+    }
+    if (!val.trim()) {
+      state.searchQuery = val;
+      renderSkillList();
+      return;
+    }
+    state.searchTimer = setTimeout(function () {
+      state.searchTimer = null;
+      state.searchQuery = el.searchInput.value;
+      renderSkillList();
+    }, 100);
   });
 
   el.clearSelectedBtn.addEventListener("click", function () {
     state.selectedIds.clear();
-    renderSkillList();
+    syncPickButtons();
     renderTray();
     if (state.hostCapabilities.updateModelContext) {
       sendRpc("ui/update-model-context", { content: [] }).catch(function () {});
@@ -1524,6 +1598,8 @@
       sendNotify("ui/notifications/initialized", {});
       if (!state.data) {
         await refreshState(false);
+      } else {
+        renderAll();
       }
     } catch (err) {
       setStatus("初始化连接失败: " + err.message, "error");
